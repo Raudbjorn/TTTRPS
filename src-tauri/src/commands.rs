@@ -313,6 +313,8 @@ pub async fn chat(
             messages.push(ChatMessage {
                 role: MessageRole::User,
                 content: ctx.clone(),
+                name: None,
+                tool_calls: None,
             });
         }
     }
@@ -320,6 +322,8 @@ pub async fn chat(
     messages.push(ChatMessage {
         role: MessageRole::User,
         content: payload.message,
+        name: None,
+        tool_calls: None,
     });
 
     let request = ChatRequest {
@@ -327,6 +331,8 @@ pub async fn chat(
         system_prompt: Some(system_prompt),
         temperature: Some(0.7),
         max_tokens: Some(2048),
+        tools: None,
+        tool_choice: None,
     };
 
     let router = state.llm_router.read().unwrap().clone();
