@@ -4,6 +4,7 @@
 //! automatic fallback, and circuit breaker pattern.
 
 use crate::core::llm::{LLMClient, LLMConfig, LLMError, ChatRequest, ChatResponse, EmbeddingResponse};
+use crate::core::llm::streaming::LLMStream;
 use crate::core::llm::cost;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -338,6 +339,63 @@ impl LLMRouter {
                         break;
                     }
                 }
+            }
+        }
+
+        Err(last_error.unwrap_or_else(|| {
+            if tried_providers.is_empty() {
+                LLMError::NotConfigured("No providers available (all circuits open)".to_string())
+            } else {
+                LLMError::ApiError {
+                    status: 503,
+                    message: format!("All providers failed: {:?}", tried_providers),
+                }
+            }
+        }))
+    }
+
+    /// Send a chat request with streaming and automatic fallback
+    pub async fn chat_stream(&self, request: ChatRequest) -> Result<LLMStream, LLMError> {
+        let mut last_error: Option<LLMError> = None;
+        let mut tried_providers = Vec::new();
+
+        // Try providers in order
+        for (name, config) in &self.providers {
+            // Skip if circuit is open
+            if !self.is_provider_available(name) {
+                continue;
+            }
+
+            tried_providers.push(name.clone());
+            let client = LLMClient::new(config.clone());
+
+            // Use timeout for connection establishment
+            let result = timeout(
+                self.config.request_timeout,
+                client.chat_stream(request.clone())
+            ).await;
+
+            match result {
+                Ok(Ok(stream)) => {
+                    // We don't know latency/cost yet
+                    self.record_success(name, 0, 0.0);
+                    return Ok(stream);
+                }
+                Ok(Err(e)) => {
+                    self.record_failure(name);
+                    last_error = Some(e);
+                }
+                Err(_) => {
+                    self.record_failure(name);
+                    last_error = Some(LLMError::ApiError {
+                        status: 408,
+                        message: "Request timed out".to_string(),
+                    });
+                }
+            }
+
+            if !self.config.enable_fallback {
+                break;
             }
         }
 

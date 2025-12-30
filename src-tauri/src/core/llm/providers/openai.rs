@@ -1,7 +1,11 @@
 use crate::core::llm::types::*;
+use crate::core::llm::streaming::{LLMStream, StreamEvent, StreamUsage};
 use reqwest::Client;
 use std::time::Duration;
 use serde_json::json;
+use futures::StreamExt;
+use tokio::sync::mpsc;
+use bytes::Bytes;
 
 pub struct OpenAIClient {
     client: Client,
@@ -137,6 +141,118 @@ impl OpenAIClient {
             finish_reason: choice.get("finish_reason").and_then(|r| r.as_str()).map(|s| s.to_string()),
             tool_calls,
         })
+    }
+
+    pub async fn chat_stream(&self, request: ChatRequest) -> Result<LLMStream> {
+        let url = format!("{}/chat/completions", self.base_url);
+
+        let mut messages: Vec<serde_json::Value> = Vec::new();
+
+        if let Some(system) = &request.system_prompt {
+             messages.push(json!({
+                "role": "system",
+                "content": system
+            }));
+        }
+
+        for msg in &request.messages {
+            let mut message_obj = json!({
+                "role": match msg.role {
+                    MessageRole::System => "system",
+                    MessageRole::User => "user",
+                    MessageRole::Assistant => "assistant",
+                    MessageRole::Tool => "tool",
+                },
+                "content": msg.content
+            });
+            // Skip tools for now in basic stream impl or copy logic if needed
+            messages.push(message_obj);
+        }
+
+        let body = json!({
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": request.max_tokens.unwrap_or(self.max_tokens),
+            "temperature": request.temperature.unwrap_or(0.7),
+            "stream": true,
+            "stream_options": { "include_usage": true }
+        });
+
+        let mut req = self.client.post(&url)
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .json(&body);
+
+        if let Some(org) = &self.organization_id {
+            req = req.header("OpenAI-Organization", org);
+        }
+
+        let resp = req.send().await?;
+
+        if !resp.status().is_success() {
+             let status = resp.status().as_u16();
+             let text = resp.text().await.unwrap_or_default();
+             return Err(LLMError::ApiError { status, message: text });
+        }
+
+        // Stream processing
+        let (tx, rx) = mpsc::channel(100);
+
+        let mut stream = resp.bytes_stream();
+
+        tokio::spawn(async move {
+            let mut buffer = String::new();
+
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(bytes) => {
+                        let chunk_str = String::from_utf8_lossy(&bytes);
+                        buffer.push_str(&chunk_str);
+
+                        while let Some(pos) = buffer.find('\n') {
+                            let line = buffer[..pos].trim().to_string();
+                            buffer.drain(..pos + 1);
+
+                            if line.is_empty() { continue; }
+
+                            if let Some(data) = line.strip_prefix("data: ") {
+                                if data == "[DONE]" {
+                                    let _ = tx.send(Ok(StreamEvent::Done)).await;
+                                    return;
+                                }
+
+                                if let Ok(json) = serde_json::from_str::<serde_json::Value>(data) {
+                                    // Check for usage
+                                    if let Some(usage) = json.get("usage") {
+                                        let input = usage["prompt_tokens"].as_u64().unwrap_or(0) as u32;
+                                        let output = usage["completion_tokens"].as_u64().unwrap_or(0) as u32;
+                                        let _ = tx.send(Ok(StreamEvent::Usage(StreamUsage { input_tokens: input, output_tokens: output }))).await;
+                                    }
+
+                                    // Check for content delta
+                                    if let Some(choices) = json["choices"].as_array() {
+                                        if let Some(choice) = choices.first() {
+                                            if let Some(delta) = choice["delta"].as_object() {
+                                                if let Some(content) = delta.get("content").and_then(|c| c.as_str()) {
+                                                    if !content.is_empty() {
+                                                        let _ = tx.send(Ok(StreamEvent::Chunk(content.to_string()))).await;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(LLMError::HttpError(e))).await;
+                        return;
+                    }
+                }
+            }
+        });
+
+        Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
     }
 
     pub async fn embed(&self, text: &str) -> Result<EmbeddingResponse> {

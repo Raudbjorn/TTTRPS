@@ -2,7 +2,9 @@
 //!
 //! All Tauri IPC commands exposed to the frontend.
 
-use tauri::State;
+use tauri::{State, Window, Emitter};
+use futures::StreamExt;
+use crate::core::llm::streaming::StreamEvent;
 use crate::core::voice::{
     VoiceManager, VoiceConfig, VoiceProviderType, ElevenLabsConfig,
     OllamaConfig, SynthesisRequest, OutputFormat
@@ -344,6 +346,72 @@ pub async fn chat(
         input_tokens: response.usage.as_ref().map(|u| u.input_tokens),
         output_tokens: response.usage.as_ref().map(|u| u.output_tokens),
     })
+}
+
+#[tauri::command]
+pub async fn chat_stream(
+    payload: ChatRequestPayload,
+    state: State<'_, AppState>,
+    window: Window,
+) -> Result<(), String> {
+    // Determine system prompt
+    let system_prompt = if let Some(pid) = &payload.personality_id {
+        match state.personality_store.get(pid) {
+            Ok(profile) => profile.to_system_prompt(),
+            Err(_) => payload.system_prompt.clone().unwrap_or_else(|| {
+                "You are a helpful TTRPG Game Master assistant.".to_string()
+            })
+        }
+    } else {
+        payload.system_prompt.clone().unwrap_or_else(|| {
+            "You are a helpful TTRPG Game Master assistant.".to_string()
+        })
+    };
+
+    // Simple context handling (skipping RAG for stream MVP)
+    let mut messages = vec![];
+    if let Some(context) = &payload.context {
+        for ctx in context {
+            messages.push(ChatMessage {
+                role: MessageRole::User,
+                content: ctx.clone(),
+                name: None, tool_calls: None
+            });
+        }
+    }
+    messages.push(ChatMessage {
+        role: MessageRole::User,
+        content: payload.message,
+        name: None, tool_calls: None
+    });
+
+    let request = ChatRequest {
+        messages,
+        system_prompt: Some(system_prompt),
+        temperature: Some(0.7),
+        max_tokens: Some(2048),
+        tools: None, tool_choice: None,
+    };
+
+    let router = state.llm_router.read().unwrap().clone();
+
+    match router.chat_stream(request).await {
+        Ok(mut stream) => {
+            while let Some(result) = stream.next().await {
+                match result {
+                    Ok(event) => {
+                        window.emit("llm-stream", event).map_err(|e| e.to_string())?;
+                    }
+                    Err(e) => {
+                         let _ = window.emit("llm-stream", StreamEvent::Error(e.to_string()));
+                         break;
+                    }
+                }
+            }
+            Ok(())
+        },
+        Err(e) => Err(e.to_string())
+    }
 }
 
 #[tauri::command]

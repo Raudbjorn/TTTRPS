@@ -7,6 +7,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use crate::core::llm::types::*;
 use crate::core::llm::providers::openai::OpenAIClient;
+use crate::core::llm::streaming::LLMStream;
 use std::time::Duration;
 
 // ============================================================================
@@ -87,6 +88,37 @@ impl LLMClient {
                 let client = OpenAIClient::new(self.client.clone(), api_key.clone(), "https://api.deepseek.com/v1".to_string(), model.clone(), 4096, None);
                 client.chat(request).await
             }
+        }
+    }
+
+    /// Send a chat completion request with streaming
+    pub async fn chat_stream(&self, request: ChatRequest) -> Result<LLMStream> {
+        match &self.config {
+            LLMConfig::OpenAI { api_key, model, max_tokens, organization_id, base_url } => {
+                let client = OpenAIClient::new(self.client.clone(), api_key.clone(), base_url.clone(), model.clone(), *max_tokens, organization_id.clone());
+                client.chat_stream(request).await
+            }
+            LLMConfig::OpenRouter { api_key, model } => {
+                let client = OpenAIClient::new(self.client.clone(), api_key.clone(), "https://openrouter.ai/api/v1".to_string(), model.clone(), 4096, None);
+                client.chat_stream(request).await
+            }
+            LLMConfig::Mistral { api_key, model } => {
+                let client = OpenAIClient::new(self.client.clone(), api_key.clone(), "https://api.mistral.ai/v1".to_string(), model.clone(), 4096, None);
+                client.chat_stream(request).await
+            }
+            LLMConfig::Groq { api_key, model } => {
+                let client = OpenAIClient::new(self.client.clone(), api_key.clone(), "https://api.groq.com/openai/v1".to_string(), model.clone(), 4096, None);
+                client.chat_stream(request).await
+            }
+            LLMConfig::Together { api_key, model } => {
+                let client = OpenAIClient::new(self.client.clone(), api_key.clone(), "https://api.together.xyz/v1".to_string(), model.clone(), 4096, None);
+                client.chat_stream(request).await
+            }
+            LLMConfig::DeepSeek { api_key, model } => {
+                let client = OpenAIClient::new(self.client.clone(), api_key.clone(), "https://api.deepseek.com/v1".to_string(), model.clone(), 4096, None);
+                client.chat_stream(request).await
+            }
+            _ => Err(LLMError::NotConfigured("Streaming not supported for this provider yet".to_string())),
         }
     }
 
@@ -935,6 +967,7 @@ impl LLMClient {
     // OpenAI Implementation
     // ========================================================================
 
+    #[deprecated(note = "Use OpenAIClient::chat instead")]
     async fn openai_chat(
         &self,
         api_key: &str,
