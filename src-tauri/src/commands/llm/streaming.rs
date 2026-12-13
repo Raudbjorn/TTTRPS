@@ -74,7 +74,7 @@ pub async fn stream_chat(
     let manager = state.llm_manager.clone();
 
     // TODO: set_chat_client was for HTTP-based Meilisearch.
-    // With embedded MeilisearchLib, chat completion goes through embedded_search.inner() directly.
+    // With embedded Meilisearch, chat completion goes through embedded_search.inner() directly.
     // This will be replaced with RAG commands in Phase 4.
     //
     // Previously this ensured chat client was configured:

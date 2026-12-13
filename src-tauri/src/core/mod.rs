@@ -1,4 +1,7 @@
 
+// Inlined wilysearch engine (replaces meilisearch-lib path dependency)
+pub mod engine;
+
 pub mod models;
 pub mod logging;
 pub mod voice;

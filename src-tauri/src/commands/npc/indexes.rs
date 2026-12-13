@@ -1,7 +1,7 @@
 //! NPC Index Commands
 //!
 //! Commands for managing NPC Meilisearch indexes using embedded meilisearch-lib.
-//! All MeilisearchLib methods are synchronous, so we wrap them in
+//! All Meilisearch methods are synchronous, so we wrap them in
 //! `tokio::task::spawn_blocking` to avoid blocking the async runtime.
 
 use tauri::State;

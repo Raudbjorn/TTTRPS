@@ -2,8 +2,8 @@
 //!
 //! Commands for configuring vector embeddings for semantic search.
 //!
-//! TODO: Phase 3 Migration - These commands need to be updated to use EmbeddedSearch/MeilisearchLib.
-//! The MeilisearchLib provides embedder configuration through the settings API:
+//! TODO: Phase 3 Migration - These commands need to be updated to use EmbeddedSearch/Meilisearch.
+//! The Meilisearch provides embedder configuration through the settings API:
 //!   - meili.update_settings(uid, settings) where settings includes embedders
 //! See: meili-dev/crates/meilisearch-lib/src/settings.rs
 
@@ -22,7 +22,7 @@ use super::types::{
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn get_vector_store_status(state: State<'_, AppState>) -> Result<String, String> {
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // Old: state.search_client.health_check().await
     // New: Use state.embedded_search.inner().health() which always returns "available"
     let meili = state.embedded_search.inner();
@@ -37,7 +37,7 @@ pub async fn get_vector_store_status(state: State<'_, AppState>) -> Result<Strin
 
 /// Configure Meilisearch embedder for semantic/vector search
 ///
-/// TODO: Phase 3 Migration - Update to use MeilisearchLib settings API
+/// TODO: Phase 3 Migration - Update to use Meilisearch settings API
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn configure_meilisearch_embedder(
@@ -45,16 +45,16 @@ pub async fn configure_meilisearch_embedder(
     config: EmbedderConfigRequest,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old SearchClient had configure_embedder() method.
-    // The new MeilisearchLib uses:
+    // The new Meilisearch uses:
     //   meili.update_settings(uid, settings) where settings.embedders contains the config
     //
     // Access via: state.embedded_search.inner()
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "configure_meilisearch_embedder() called but not yet migrated to embedded MeilisearchLib. Index: {}, Provider: {}",
+        "configure_meilisearch_embedder() called but not yet migrated to embedded Meilisearch. Index: {}, Provider: {}",
         index_name, config.provider
     );
 
@@ -70,7 +70,7 @@ pub async fn configure_meilisearch_embedder(
 /// This configures Meilisearch to use Ollama for AI-powered semantic search.
 /// The embedder is configured as a REST source for maximum compatibility.
 ///
-/// TODO: Phase 3 Migration - Update to use MeilisearchLib settings API
+/// TODO: Phase 3 Migration - Update to use Meilisearch settings API
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn setup_ollama_embeddings(
@@ -78,16 +78,16 @@ pub async fn setup_ollama_embeddings(
     model: String,
     state: State<'_, AppState>,
 ) -> Result<SetupEmbeddingsResult, String> {
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old SearchClient had setup_ollama_embeddings() method.
-    // The new MeilisearchLib uses:
+    // The new Meilisearch uses:
     //   meili.update_settings(uid, settings) for each index
     //
     // Access via: state.embedded_search.inner()
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "setup_ollama_embeddings() called but not yet migrated to embedded MeilisearchLib. Host: {}, Model: {}",
+        "setup_ollama_embeddings() called but not yet migrated to embedded Meilisearch. Host: {}, Model: {}",
         host, model
     );
 
@@ -107,7 +107,7 @@ pub async fn setup_ollama_embeddings(
 /// **Note:** Copilot API tokens are short-lived (~30 minutes). If the token expires,
 /// you will need to call this command again to refresh the configuration.
 ///
-/// TODO: Phase 3 Migration - Update to use MeilisearchLib settings API
+/// TODO: Phase 3 Migration - Update to use Meilisearch settings API
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn setup_copilot_embeddings(
@@ -133,16 +133,16 @@ pub async fn setup_copilot_embeddings(
 
     log::info!("Retrieved valid Copilot API token for Meilisearch embeddings");
 
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old SearchClient had setup_copilot_embeddings() method.
-    // The new MeilisearchLib uses:
+    // The new Meilisearch uses:
     //   meili.update_settings(uid, settings) where settings.embedders contains the Copilot REST config
     //
     // Access via: state.embedded_search.inner()
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "setup_copilot_embeddings() called but not yet migrated to embedded MeilisearchLib. Model: {}",
+        "setup_copilot_embeddings() called but not yet migrated to embedded Meilisearch. Model: {}",
         model
     );
 
@@ -155,23 +155,23 @@ pub async fn setup_copilot_embeddings(
 
 /// Get embedder configuration for an index
 ///
-/// TODO: Phase 3 Migration - Update to use MeilisearchLib settings API
+/// TODO: Phase 3 Migration - Update to use Meilisearch settings API
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn get_embedder_status(
     index_name: String,
     state: State<'_, AppState>,
 ) -> Result<Option<serde_json::Value>, String> {
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old SearchClient had get_embedder_settings() method.
-    // The new MeilisearchLib uses:
+    // The new Meilisearch uses:
     //   meili.get_settings(uid) -> Settings which includes embedders
     //
     // Access via: state.embedded_search.inner()
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "get_embedder_status() called but not yet migrated to embedded MeilisearchLib. Index: {}",
+        "get_embedder_status() called but not yet migrated to embedded Meilisearch. Index: {}",
         index_name
     );
 
@@ -299,7 +299,7 @@ pub async fn list_local_embedding_models() -> Result<Vec<LocalEmbeddingModel>, S
 /// Models are downloaded and cached automatically by Meilisearch.
 /// No external service (like Ollama) is required.
 ///
-/// TODO: Phase 3 Migration - Update to use MeilisearchLib settings API
+/// TODO: Phase 3 Migration - Update to use Meilisearch settings API
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn setup_local_embeddings(
@@ -309,16 +309,16 @@ pub async fn setup_local_embeddings(
     // Get dimensions for the model
     let _dimensions = huggingface_embedding_dimensions(&model);
 
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old SearchClient had configure_embedder() method.
-    // The new MeilisearchLib uses:
+    // The new Meilisearch uses:
     //   meili.update_settings(uid, settings) for each index
     //
     // Access via: state.embedded_search.inner()
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "setup_local_embeddings() called but not yet migrated to embedded MeilisearchLib. Model: {}",
+        "setup_local_embeddings() called but not yet migrated to embedded Meilisearch. Model: {}",
         model
     );
 

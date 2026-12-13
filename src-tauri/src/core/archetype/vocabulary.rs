@@ -47,11 +47,12 @@
 //! ```
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
-use meilisearch_sdk::client::Client;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use tokio::sync::RwLock;
+
+use crate::core::engine::Meilisearch;
 
 use super::error::{ArchetypeError, Result};
 use super::meilisearch::INDEX_VOCABULARY_BANKS;
@@ -63,12 +64,6 @@ use super::setting_pack::{PhraseDefinition, VocabularyBankDefinition};
 
 /// Maximum phrases per category after merging (per AR-303.11).
 const MAX_PHRASES_PER_CATEGORY: usize = 100;
-
-/// Timeout for Meilisearch task completion.
-const TASK_TIMEOUT_SECS: u64 = 30;
-
-/// Polling interval for task completion checks.
-const TASK_POLL_INTERVAL_MS: u64 = 100;
 
 // ============================================================================
 // VocabularyBank - Extended bank with runtime metadata
@@ -273,8 +268,8 @@ pub struct VocabularyBankManager {
     /// Usage tracking: session_id -> bank_id -> category -> Set<phrase_text>
     session_usage: RwLock<HashMap<String, HashMap<String, HashMap<String, HashSet<String>>>>>,
 
-    /// Optional Meilisearch client for persistence.
-    meilisearch_client: Option<Client>,
+    /// Optional embedded Meilisearch instance for persistence.
+    meili: Option<Arc<Meilisearch>>,
 }
 
 impl VocabularyBankManager {
@@ -283,16 +278,16 @@ impl VocabularyBankManager {
         Self {
             banks: RwLock::new(HashMap::new()),
             session_usage: RwLock::new(HashMap::new()),
-            meilisearch_client: None,
+            meili: None,
         }
     }
 
     /// Create a vocabulary bank manager with Meilisearch persistence.
-    pub fn with_meilisearch(client: Client) -> Self {
+    pub fn with_meilisearch(meili: Arc<Meilisearch>) -> Self {
         Self {
             banks: RwLock::new(HashMap::new()),
             session_usage: RwLock::new(HashMap::new()),
-            meilisearch_client: Some(client),
+            meili: Some(meili),
         }
     }
 
@@ -331,8 +326,8 @@ impl VocabularyBankManager {
         let id = bank.definition.id.clone();
 
         // Persist to Meilisearch if available
-        if let Some(ref client) = self.meilisearch_client {
-            self.persist_bank(client, &bank).await?;
+        if self.meili.is_some() {
+            self.persist_bank(&bank).await?;
         }
 
         // Store in memory
@@ -430,8 +425,8 @@ impl VocabularyBankManager {
         bank.touch();
 
         // Persist to Meilisearch if available
-        if let Some(ref client) = self.meilisearch_client {
-            self.persist_bank(client, &bank).await?;
+        if self.meili.is_some() {
+            self.persist_bank(&bank).await?;
         }
 
         // Store in memory
@@ -486,8 +481,8 @@ impl VocabularyBankManager {
         }
 
         // Delete from Meilisearch if available
-        if let Some(ref client) = self.meilisearch_client {
-            self.delete_from_meilisearch(client, id).await?;
+        if self.meili.is_some() {
+            self.delete_from_meilisearch(id).await?;
         }
 
         // Remove from memory
@@ -768,47 +763,67 @@ impl VocabularyBankManager {
 
     /// Load banks from Meilisearch into memory.
     pub async fn load_from_meilisearch(&self) -> Result<()> {
-        let client = self
-            .meilisearch_client
+        use crate::core::engine::SearchQuery;
+
+        let meili = self
+            .meili
             .as_ref()
-            .ok_or_else(|| ArchetypeError::Meilisearch("No Meilisearch client configured".to_string()))?;
+            .ok_or_else(|| ArchetypeError::Meilisearch("No Meilisearch instance configured".to_string()))?
+            .clone();
 
-        let index = client.index(INDEX_VOCABULARY_BANKS);
+        let uid = INDEX_VOCABULARY_BANKS.to_string();
 
-        let mut offset = 0;
-        let limit = 100;
+        let loaded: Vec<VocabularyBank> = tokio::task::spawn_blocking(move || {
+            let index = meili.get_index(&uid)
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Index '{}': {}", uid, e)))?;
 
-        loop {
-            let results: meilisearch_sdk::search::SearchResults<VocabularyBank> = index
-                .search()
-                .with_query("")
-                .with_limit(limit)
-                .with_offset(offset)
-                .execute()
-                .await?;
+            let mut all_docs = Vec::new();
+            let mut offset = 0;
+            let limit = 100;
 
-            let count = results.hits.len();
+            loop {
+                let query = SearchQuery {
+                    q: Some(String::new()),
+                    limit,
+                    offset,
+                    ..Default::default()
+                };
 
-            if count == 0 {
-                break;
-            }
+                let result = index.search(&query)
+                    .map_err(|e| ArchetypeError::Meilisearch(format!("Search '{}': {}", uid, e)))?;
 
-            {
-                let mut banks = self.banks.write().await;
-                for hit in results.hits {
-                    let bank = hit.result;
-                    banks.insert(bank.definition.id.clone(), bank);
+                let count = result.hits.len();
+                if count == 0 {
+                    break;
+                }
+
+                for hit in &result.hits {
+                    match serde_json::from_value::<VocabularyBank>(hit.document.clone()) {
+                        Ok(bank) => all_docs.push(bank),
+                        Err(e) => log::warn!("Failed to deserialize vocabulary bank: {}", e),
+                    }
+                }
+
+                offset += count;
+                if count < limit {
+                    break;
                 }
             }
 
-            offset += count;
+            Ok::<Vec<VocabularyBank>, ArchetypeError>(all_docs)
+        })
+        .await
+        .map_err(|e| ArchetypeError::Meilisearch(format!("Task join: {}", e)))??;
 
-            if count < limit {
-                break;
+        let count = loaded.len();
+        {
+            let mut banks = self.banks.write().await;
+            for bank in loaded {
+                banks.insert(bank.definition.id.clone(), bank);
             }
         }
 
-        log::info!("Loaded {} vocabulary banks from Meilisearch", offset);
+        log::info!("Loaded {} vocabulary banks from Meilisearch", count);
 
         Ok(())
     }
@@ -837,33 +852,54 @@ impl VocabularyBankManager {
     }
 
     /// Persist a bank to Meilisearch.
-    async fn persist_bank(&self, client: &Client, bank: &VocabularyBank) -> Result<()> {
-        let index = client.index(INDEX_VOCABULARY_BANKS);
+    async fn persist_bank(&self, bank: &VocabularyBank) -> Result<()> {
+        let meili = self
+            .meili
+            .as_ref()
+            .ok_or_else(|| ArchetypeError::Meilisearch("No Meilisearch instance configured".to_string()))?
+            .clone();
 
-        let task = index.add_documents(&[bank], Some("definition.id")).await?;
+        let uid = INDEX_VOCABULARY_BANKS.to_string();
+        let doc = serde_json::to_value(bank)
+            .map_err(|e| ArchetypeError::Meilisearch(format!("Serialize bank: {}", e)))?;
 
-        task.wait_for_completion(
-            client,
-            Some(Duration::from_millis(TASK_POLL_INTERVAL_MS)),
-            Some(Duration::from_secs(TASK_TIMEOUT_SECS)),
-        )
-        .await?;
+        tokio::task::spawn_blocking(move || {
+            let index = meili.get_index(&uid)
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Index '{}': {}", uid, e)))?;
+
+            index.add_documents(vec![doc], Some("id"))
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Add document: {}", e)))?;
+
+            Ok::<(), ArchetypeError>(())
+        })
+        .await
+        .map_err(|e| ArchetypeError::Meilisearch(format!("Task join: {}", e)))??;
 
         Ok(())
     }
 
     /// Delete a bank from Meilisearch.
-    async fn delete_from_meilisearch(&self, client: &Client, id: &str) -> Result<()> {
-        let index = client.index(INDEX_VOCABULARY_BANKS);
+    async fn delete_from_meilisearch(&self, id: &str) -> Result<()> {
+        let meili = self
+            .meili
+            .as_ref()
+            .ok_or_else(|| ArchetypeError::Meilisearch("No Meilisearch instance configured".to_string()))?
+            .clone();
 
-        let task = index.delete_document(id).await?;
+        let uid = INDEX_VOCABULARY_BANKS.to_string();
+        let doc_id = id.to_string();
 
-        task.wait_for_completion(
-            client,
-            Some(Duration::from_millis(TASK_POLL_INTERVAL_MS)),
-            Some(Duration::from_secs(TASK_TIMEOUT_SECS)),
-        )
-        .await?;
+        tokio::task::spawn_blocking(move || {
+            let index = meili.get_index(&uid)
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Index '{}': {}", uid, e)))?;
+
+            index.delete_document(&doc_id)
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Delete document: {}", e)))?;
+
+            Ok::<(), ArchetypeError>(())
+        })
+        .await
+        .map_err(|e| ArchetypeError::Meilisearch(format!("Task join: {}", e)))??;
 
         Ok(())
     }

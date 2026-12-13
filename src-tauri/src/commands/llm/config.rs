@@ -184,7 +184,7 @@ pub async fn configure_llm(
     }
 
     // TODO: set_chat_client was for HTTP-based Meilisearch.
-    // With embedded MeilisearchLib, chat completion goes through embedded_search.inner() directly.
+    // With embedded Meilisearch, chat completion goes through embedded_search.inner() directly.
     // This will be replaced with RAG commands in Phase 4.
     //
     // Previously this code synced Meilisearch chat workspace with the new provider:

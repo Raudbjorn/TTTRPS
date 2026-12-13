@@ -78,7 +78,7 @@ impl SettingTemplateStore {
     /// Create a store from an existing index manager.
     ///
     /// This is the primary constructor. The `PersonalityIndexManager` holds
-    /// an `Arc<MeilisearchLib>` used for embedded search operations.
+    /// an `Arc<Meilisearch>` used for embedded search operations.
     pub fn from_manager(index_manager: Arc<PersonalityIndexManager>) -> Self {
         let capacity =
             NonZeroUsize::new(DEFAULT_CACHE_CAPACITY).unwrap();
@@ -757,13 +757,13 @@ mod tests {
     fn setup_test_store_with_capacity(
         capacity: usize,
     ) -> (tempfile::TempDir, SettingTemplateStore) {
-        use meilisearch_lib::MeilisearchLib;
+        use crate::core::engine::{Meilisearch, MeilisearchOptions};
         let temp_dir = tempfile::TempDir::new().unwrap();
-        let config = meilisearch_lib::Config::builder()
-            .db_path(temp_dir.path())
-            .build()
-            .unwrap();
-        let meili = Arc::new(MeilisearchLib::new(config).unwrap());
+        let config = MeilisearchOptions {
+            db_path: temp_dir.path().to_path_buf(),
+            ..MeilisearchOptions::default()
+        };
+        let meili = Arc::new(Meilisearch::new(config).unwrap());
         let index_manager = Arc::new(PersonalityIndexManager::new(meili));
         index_manager.initialize_indexes().unwrap();
         let store = SettingTemplateStore::from_manager_with_capacity(index_manager, capacity);

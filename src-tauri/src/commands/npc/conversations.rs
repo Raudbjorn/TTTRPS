@@ -376,7 +376,7 @@ pub async fn stream_npc_chat(
     // 8. Get manager and start stream
     let manager = state.llm_manager.clone();
     // TODO: set_chat_client was for HTTP-based Meilisearch.
-    // With embedded MeilisearchLib, chat goes through embedded_search.inner() directly.
+    // With embedded Meilisearch, chat goes through embedded_search.inner() directly.
     // This needs to be migrated to use the embedded search API instead of HTTP client.
     // {
     //     let manager_guard = manager.write().await;

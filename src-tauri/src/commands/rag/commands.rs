@@ -8,9 +8,7 @@ use tauri::{Emitter, State};
 
 use crate::commands::state::AppState;
 
-use super::types::{
-    RagChunkPayload, RagConfigPayload, RagMessagePayload, RagResponsePayload, RagSourcePayload,
-};
+use super::types::{RagChunkPayload, RagConfigPayload, RagMessagePayload, RagResponsePayload};
 
 // ============================================================================
 // Configuration Commands
@@ -67,8 +65,8 @@ pub async fn configure_rag(
         config.model
     );
 
-    // Convert to meilisearch_lib::ChatConfig
-    let chat_config: meilisearch_lib::ChatConfig = config.into();
+    // Convert to crate::core::engine::ChatConfig
+    let chat_config: crate::core::engine::ChatConfig = config.into();
 
     // Apply configuration to embedded search
     let meili = state.embedded_search.inner();
@@ -194,11 +192,11 @@ pub async fn rag_query(
     }
 
     // Convert messages to meilisearch_lib format
-    let meili_messages: Vec<meilisearch_lib::Message> =
+    let meili_messages: Vec<crate::core::engine::Message> =
         messages.into_iter().map(Into::into).collect();
 
     // Build chat request
-    let request = meilisearch_lib::ChatRequest {
+    let request = crate::core::engine::ChatRequest {
         messages: meili_messages,
         index_uid: index_uid.clone(),
         stream: false,
@@ -302,11 +300,11 @@ pub async fn rag_query_stream(
     }
 
     // Convert messages to meilisearch_lib format
-    let meili_messages: Vec<meilisearch_lib::Message> =
+    let meili_messages: Vec<crate::core::engine::Message> =
         messages.into_iter().map(Into::into).collect();
 
     // Build chat request with streaming enabled
-    let request = meilisearch_lib::ChatRequest {
+    let request = crate::core::engine::ChatRequest {
         messages: meili_messages,
         index_uid: index_uid.clone(),
         stream: true,
@@ -319,32 +317,24 @@ pub async fn rag_query_stream(
         .map_err(|e| format!("Failed to start RAG stream: {}", e))?;
 
     // Spawn task to consume stream and emit events
+    // NOTE: chat_completion_stream is currently a stub that always errors, so this
+    // loop will never execute. When the LLM router is wired up, the stream will
+    // yield plain String deltas (not structured chunks).
     tokio::spawn(async move {
         log::debug!("[rag_query_stream:{}] Stream task started", stream_id_clone);
 
         let mut chunk_index: u32 = 0;
-        let mut is_first = true;
 
         while let Some(chunk_result) = stream.next().await {
             match chunk_result {
-                Ok(chunk) => {
+                Ok(delta) => {
                     chunk_index += 1;
-
-                    // Convert sources for first chunk
-                    let sources = if is_first && chunk.sources.is_some() {
-                        is_first = false;
-                        chunk
-                            .sources
-                            .map(|s| s.into_iter().map(|id| RagSourcePayload { id }).collect())
-                    } else {
-                        None
-                    };
 
                     let payload = RagChunkPayload {
                         stream_id: stream_id_clone.clone(),
-                        delta: chunk.delta,
-                        done: chunk.done,
-                        sources,
+                        delta,
+                        done: false,
+                        sources: None,
                         index: chunk_index,
                     };
 
@@ -354,15 +344,6 @@ pub async fn rag_query_stream(
                             "[rag_query_stream:{}] Failed to emit chunk: {}",
                             stream_id_clone,
                             e
-                        );
-                        break;
-                    }
-
-                    if chunk.done {
-                        log::info!(
-                            "[rag_query_stream:{}] Stream completed with {} chunks",
-                            stream_id_clone,
-                            chunk_index
                         );
                         break;
                     }
@@ -384,7 +365,21 @@ pub async fn rag_query_stream(
             }
         }
 
-        log::debug!("[rag_query_stream:{}] Stream task exiting", stream_id_clone);
+        // Emit a final "done" chunk after the stream ends normally
+        let done_payload = RagChunkPayload {
+            stream_id: stream_id_clone.clone(),
+            delta: String::new(),
+            done: true,
+            sources: None,
+            index: chunk_index + 1,
+        };
+        let _ = app_handle.emit("rag-chunk", &done_payload);
+
+        log::info!(
+            "[rag_query_stream:{}] Stream completed with {} chunks",
+            stream_id_clone,
+            chunk_index
+        );
     });
 
     Ok(stream_id)
@@ -409,9 +404,9 @@ mod tests {
             tool_call_id: None,
         };
 
-        let meili_msg: meilisearch_lib::Message = payload.into();
+        let meili_msg: crate::core::engine::Message = payload.into();
         assert_eq!(meili_msg.content, "Hello");
-        assert_eq!(meili_msg.role, meilisearch_lib::Role::User);
+        assert_eq!(meili_msg.role, crate::core::engine::Role::User);
     }
 
     #[test]
@@ -429,8 +424,8 @@ mod tests {
             index_configs: std::collections::HashMap::new(),
         };
 
-        let meili_config: meilisearch_lib::ChatConfig = config.into();
-        assert_eq!(meili_config.source, meilisearch_lib::ChatSource::Anthropic);
+        let meili_config: crate::core::engine::ChatConfig = config.into();
+        assert_eq!(meili_config.source, crate::core::engine::ChatSource::Anthropic);
         assert_eq!(meili_config.model, "claude-3-sonnet-20240229");
     }
 }

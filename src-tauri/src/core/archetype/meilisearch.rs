@@ -25,14 +25,13 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
 
-use meilisearch_lib::{FilterableAttributesRule, MeilisearchLib, Setting, Settings, Unchecked};
+use crate::core::engine::{Meilisearch, Settings};
 
 use super::error::{ArchetypeError, Result};
 
 /// Convert a meilisearch-lib error into an `ArchetypeError::Meilisearch` with context.
-fn meili_err(context: &str, uid: &str, e: meilisearch_lib::Error) -> ArchetypeError {
+fn meili_err(context: &str, uid: &str, e: crate::core::engine::Error) -> ArchetypeError {
     ArchetypeError::Meilisearch(format!("{} '{}': {}", context, uid, e))
 }
 
@@ -63,11 +62,6 @@ pub const INDEX_ARCHETYPES: &str = "ttrpg_archetypes";
 /// - Formality levels
 pub const INDEX_VOCABULARY_BANKS: &str = "ttrpg_npc_vocabulary_banks";
 
-/// Default timeout for index operations (30 seconds).
-// NOTE: Duplicated across archetype, campaign, and personality modules.
-// Consider consolidating into a shared constant when unifying index management.
-const TASK_TIMEOUT: Duration = Duration::from_secs(30);
-
 // ============================================================================
 // Index Settings Builders
 // ============================================================================
@@ -94,28 +88,26 @@ const TASK_TIMEOUT: Duration = Duration::from_secs(30);
 /// - `display_name`: Alphabetical sorting
 /// - `category`: Group by type
 /// - `created_at`: Chronological sorting
-fn build_archetype_settings() -> Settings<Unchecked> {
-    Settings {
-        searchable_attributes: Setting::Set(vec![
-            "display_name".to_string(),
-            "description".to_string(),
-            "tags".to_string(),
-        ]).into(),
-        filterable_attributes: Setting::Set(vec![
-            FilterableAttributesRule::Field("id".to_string()),
-            FilterableAttributesRule::Field("category".to_string()),
-            FilterableAttributesRule::Field("parent_id".to_string()),
-            FilterableAttributesRule::Field("setting_pack_id".to_string()),
-            FilterableAttributesRule::Field("game_system".to_string()),
-            FilterableAttributesRule::Field("tags".to_string()),
-        ]),
-        sortable_attributes: Setting::Set(BTreeSet::from([
+fn build_archetype_settings() -> Settings {
+    Settings::new()
+        .with_searchable_attributes(vec![
+            "display_name".into(),
+            "description".into(),
+            "tags".into(),
+        ])
+        .with_filterable_attributes(vec![
+            "id".into(),
+            "category".into(),
+            "parent_id".into(),
+            "setting_pack_id".into(),
+            "game_system".into(),
+            "tags".into(),
+        ])
+        .with_sortable_attributes(BTreeSet::from([
             "display_name".to_string(),
             "category".to_string(),
             "created_at".to_string(),
-        ])),
-        ..Default::default()
-    }
+        ]))
 }
 
 /// Build the settings for the vocabulary banks index.
@@ -139,27 +131,25 @@ fn build_archetype_settings() -> Settings<Unchecked> {
 ///
 /// - `display_name`: Alphabetical sorting
 /// - `created_at`: Chronological sorting
-fn build_vocabulary_bank_settings() -> Settings<Unchecked> {
-    Settings {
-        searchable_attributes: Setting::Set(vec![
-            "display_name".to_string(),
-            "description".to_string(),
-            "phrase_texts".to_string(),
-        ]).into(),
-        filterable_attributes: Setting::Set(vec![
-            FilterableAttributesRule::Field("id".to_string()),
-            FilterableAttributesRule::Field("culture".to_string()),
-            FilterableAttributesRule::Field("role".to_string()),
-            FilterableAttributesRule::Field("race".to_string()),
-            FilterableAttributesRule::Field("categories".to_string()),
-            FilterableAttributesRule::Field("formality_range".to_string()),
-        ]),
-        sortable_attributes: Setting::Set(BTreeSet::from([
+fn build_vocabulary_bank_settings() -> Settings {
+    Settings::new()
+        .with_searchable_attributes(vec![
+            "display_name".into(),
+            "description".into(),
+            "phrase_texts".into(),
+        ])
+        .with_filterable_attributes(vec![
+            "id".into(),
+            "culture".into(),
+            "role".into(),
+            "race".into(),
+            "categories".into(),
+            "formality_range".into(),
+        ])
+        .with_sortable_attributes(BTreeSet::from([
             "display_name".to_string(),
             "created_at".to_string(),
-        ])),
-        ..Default::default()
-    }
+        ]))
 }
 
 // ============================================================================
@@ -171,7 +161,7 @@ fn build_vocabulary_bank_settings() -> Settings<Unchecked> {
 /// Provides idempotent index creation and configuration, ensuring that
 /// indexes exist with the correct settings on application startup.
 ///
-/// Uses embedded `MeilisearchLib` directly (no HTTP overhead).
+/// Uses embedded `Meilisearch` directly (no HTTP overhead).
 ///
 /// # Example
 ///
@@ -180,16 +170,16 @@ fn build_vocabulary_bank_settings() -> Settings<Unchecked> {
 /// manager.ensure_indexes()?;
 /// ```
 pub struct ArchetypeIndexManager {
-    meili: Arc<MeilisearchLib>,
+    meili: Arc<Meilisearch>,
 }
 
 impl ArchetypeIndexManager {
-    /// Create a new index manager with a shared reference to MeilisearchLib.
+    /// Create a new index manager with a shared reference to Meilisearch.
     ///
     /// # Arguments
     ///
-    /// * `meili` - Shared reference to the embedded MeilisearchLib instance
-    pub fn new(meili: Arc<MeilisearchLib>) -> Self {
+    /// * `meili` - Shared reference to the embedded Meilisearch instance
+    pub fn new(meili: Arc<Meilisearch>) -> Self {
         Self { meili }
     }
 
@@ -252,25 +242,22 @@ impl ArchetypeIndexManager {
     fn ensure_index(
         &self,
         uid: &str,
-        settings: Settings<Unchecked>,
+        settings: Settings,
     ) -> Result<()> {
-        let exists = self.meili.index_exists(uid)
-            .map_err(|e| meili_err("Check index", uid, e))?;
+        let exists = self.meili.index_exists(uid);
 
         if !exists {
             log::info!("Creating index '{}' with primary key 'id'", uid);
-            let task = self.meili.create_index(uid, Some("id".to_string()))
+            self.meili.create_index(uid, Some("id"))
                 .map_err(|e| meili_err("Create index", uid, e))?;
-            self.meili.wait_for_task(task.uid, Some(TASK_TIMEOUT))
-                .map_err(|e| meili_err("Wait create", uid, e))?;
         } else {
             log::debug!("Index '{}' exists, reapplying settings", uid);
         }
 
-        let task = self.meili.update_settings(uid, settings)
+        let index = self.meili.get_index(uid)
+            .map_err(|e| meili_err("Get index", uid, e))?;
+        index.update_settings(&settings)
             .map_err(|e| meili_err("Settings", uid, e))?;
-        self.meili.wait_for_task(task.uid, Some(TASK_TIMEOUT))
-            .map_err(|e| meili_err("Wait settings", uid, e))?;
 
         Ok(())
     }
@@ -279,28 +266,18 @@ impl ArchetypeIndexManager {
     ///
     /// # Returns
     ///
-    /// - `Ok(true)` if the index exists
-    /// - `Ok(false)` if the index does not exist
-    /// - `Err(...)` if there was an error checking
-    pub fn archetypes_index_exists(&self) -> Result<bool> {
-        self.index_exists(INDEX_ARCHETYPES)
+    /// `true` if the index exists, `false` otherwise.
+    pub fn archetypes_index_exists(&self) -> bool {
+        self.meili.index_exists(INDEX_ARCHETYPES)
     }
 
     /// Check if the vocabulary banks index exists and is configured.
     ///
     /// # Returns
     ///
-    /// - `Ok(true)` if the index exists
-    /// - `Ok(false)` if the index does not exist
-    /// - `Err(...)` if there was an error checking
-    pub fn vocabulary_banks_index_exists(&self) -> Result<bool> {
-        self.index_exists(INDEX_VOCABULARY_BANKS)
-    }
-
-    /// Check if a specific index exists.
-    fn index_exists(&self, uid: &str) -> Result<bool> {
-        self.meili.index_exists(uid)
-            .map_err(|e| meili_err("Check index", uid, e))
+    /// `true` if the index exists, `false` otherwise.
+    pub fn vocabulary_banks_index_exists(&self) -> bool {
+        self.meili.index_exists(INDEX_VOCABULARY_BANKS)
     }
 
     /// Get document count for the archetypes index.
@@ -327,7 +304,7 @@ impl ArchetypeIndexManager {
     fn document_count(&self, uid: &str) -> Result<u64> {
         match self.meili.index_stats(uid) {
             Ok(stats) => Ok(stats.number_of_documents),
-            Err(meilisearch_lib::Error::IndexNotFound(_)) => Ok(0),
+            Err(crate::core::engine::Error::IndexNotFound(_)) => Ok(0),
             Err(e) => Err(meili_err("Get stats", uid, e)),
         }
     }
@@ -357,15 +334,10 @@ impl ArchetypeIndexManager {
 
         for uid in [INDEX_ARCHETYPES, INDEX_VOCABULARY_BANKS] {
             match self.meili.delete_index(uid) {
-                Ok(task) => {
-                    if let Err(e) = self.meili.wait_for_task(task.uid, Some(TASK_TIMEOUT)) {
-                        log::error!("Failed to wait for delete of '{}': {}", uid, e);
-                        set_error(meili_err("Wait delete", uid, e));
-                    } else {
-                        log::info!("Deleted index '{}'", uid);
-                    }
+                Ok(()) => {
+                    log::info!("Deleted index '{}'", uid);
                 }
-                Err(meilisearch_lib::Error::IndexNotFound(_)) => {
+                Err(crate::core::engine::Error::IndexNotFound(_)) => {
                     log::debug!("Index '{}' already doesn't exist", uid);
                 }
                 Err(e) => {
@@ -415,7 +387,7 @@ pub fn vocabulary_banks_index_name() -> &'static str {
 ///
 /// Public wrapper over [`build_archetype_settings`] for tests and
 /// external callers that shouldn't depend on the private builder.
-pub fn get_archetype_settings() -> Settings<Unchecked> {
+pub fn get_archetype_settings() -> Settings {
     build_archetype_settings()
 }
 
@@ -423,7 +395,7 @@ pub fn get_archetype_settings() -> Settings<Unchecked> {
 ///
 /// Public wrapper over [`build_vocabulary_bank_settings`] for tests and
 /// external callers that shouldn't depend on the private builder.
-pub fn get_vocabulary_bank_settings() -> Settings<Unchecked> {
+pub fn get_vocabulary_bank_settings() -> Settings {
     build_vocabulary_bank_settings()
 }
 
@@ -447,10 +419,10 @@ mod tests {
     fn test_archetype_settings_searchable_attributes() {
         let settings = build_archetype_settings();
 
-        // WildcardSetting — verify it's been set (not left at default/reset)
+        // Verify searchable_attributes has been set (not left at default None)
         assert!(
-            !settings.searchable_attributes.is_reset(),
-            "searchable_attributes should be Set, not Reset"
+            settings.searchable_attributes.is_some(),
+            "searchable_attributes should be Some, not None"
         );
     }
 
@@ -459,74 +431,49 @@ mod tests {
         let settings = build_archetype_settings();
 
         // Verify filterable attributes contain expected fields
-        match &settings.filterable_attributes {
-            Setting::Set(attrs) => {
-                assert_eq!(attrs.len(), 6, "Expected 6 filterable attributes");
-                // Verify key fields are present
-                let field_names: Vec<String> = attrs.iter().filter_map(|r| {
-                    match r {
-                        FilterableAttributesRule::Field(name) => Some(name.clone()),
-                        _ => None,
-                    }
-                }).collect();
-                assert!(field_names.contains(&"id".to_string()));
-                assert!(field_names.contains(&"category".to_string()));
-                assert!(field_names.contains(&"game_system".to_string()));
-                assert!(field_names.contains(&"tags".to_string()));
-            }
-            _ => panic!("filterable_attributes should be Set"),
-        }
+        let attrs = settings.filterable_attributes.as_ref()
+            .expect("filterable_attributes should be Some");
+        assert_eq!(attrs.len(), 6, "Expected 6 filterable attributes");
+        assert!(attrs.contains(&"id".to_string()));
+        assert!(attrs.contains(&"category".to_string()));
+        assert!(attrs.contains(&"game_system".to_string()));
+        assert!(attrs.contains(&"tags".to_string()));
     }
 
     #[test]
     fn test_archetype_settings_sortable_attributes() {
         let settings = build_archetype_settings();
 
-        match &settings.sortable_attributes {
-            Setting::Set(attrs) => {
-                assert_eq!(attrs.len(), 3, "Expected 3 sortable attributes");
-                assert!(attrs.contains("display_name"));
-                assert!(attrs.contains("category"));
-                assert!(attrs.contains("created_at"));
-            }
-            _ => panic!("sortable_attributes should be Set"),
-        }
+        let attrs = settings.sortable_attributes.as_ref()
+            .expect("sortable_attributes should be Some");
+        assert_eq!(attrs.len(), 3, "Expected 3 sortable attributes");
+        assert!(attrs.contains("display_name"));
+        assert!(attrs.contains("category"));
+        assert!(attrs.contains("created_at"));
     }
 
     #[test]
     fn test_vocabulary_bank_settings_filterable_attributes() {
         let settings = build_vocabulary_bank_settings();
 
-        match &settings.filterable_attributes {
-            Setting::Set(attrs) => {
-                assert_eq!(attrs.len(), 6, "Expected 6 filterable attributes");
-                let field_names: Vec<String> = attrs.iter().filter_map(|r| {
-                    match r {
-                        FilterableAttributesRule::Field(name) => Some(name.clone()),
-                        _ => None,
-                    }
-                }).collect();
-                assert!(field_names.contains(&"culture".to_string()));
-                assert!(field_names.contains(&"role".to_string()));
-                assert!(field_names.contains(&"race".to_string()));
-                assert!(field_names.contains(&"categories".to_string()));
-            }
-            _ => panic!("filterable_attributes should be Set"),
-        }
+        let attrs = settings.filterable_attributes.as_ref()
+            .expect("filterable_attributes should be Some");
+        assert_eq!(attrs.len(), 6, "Expected 6 filterable attributes");
+        assert!(attrs.contains(&"culture".to_string()));
+        assert!(attrs.contains(&"role".to_string()));
+        assert!(attrs.contains(&"race".to_string()));
+        assert!(attrs.contains(&"categories".to_string()));
     }
 
     #[test]
     fn test_vocabulary_bank_settings_sortable_attributes() {
         let settings = build_vocabulary_bank_settings();
 
-        match &settings.sortable_attributes {
-            Setting::Set(attrs) => {
-                assert_eq!(attrs.len(), 2, "Expected 2 sortable attributes");
-                assert!(attrs.contains("display_name"));
-                assert!(attrs.contains("created_at"));
-            }
-            _ => panic!("sortable_attributes should be Set"),
-        }
+        let attrs = settings.sortable_attributes.as_ref()
+            .expect("sortable_attributes should be Some");
+        assert_eq!(attrs.len(), 2, "Expected 2 sortable attributes");
+        assert!(attrs.contains("display_name"));
+        assert!(attrs.contains("created_at"));
     }
 
     #[test]
@@ -536,26 +483,30 @@ mod tests {
         let arch_internal = build_archetype_settings();
 
         // Sortable
-        match (&arch_public.sortable_attributes, &arch_internal.sortable_attributes) {
-            (Setting::Set(a), Setting::Set(b)) => assert_eq!(a, b),
-            _ => panic!("sortable_attributes: both should be Set"),
-        }
+        assert_eq!(
+            arch_public.sortable_attributes.as_ref().unwrap(),
+            arch_internal.sortable_attributes.as_ref().unwrap(),
+            "sortable_attributes should match"
+        );
         // Filterable
-        match (&arch_public.filterable_attributes, &arch_internal.filterable_attributes) {
-            (Setting::Set(a), Setting::Set(b)) => assert_eq!(a.len(), b.len()),
-            _ => panic!("filterable_attributes: both should be Set"),
-        }
+        assert_eq!(
+            arch_public.filterable_attributes.as_ref().unwrap().len(),
+            arch_internal.filterable_attributes.as_ref().unwrap().len(),
+            "filterable_attributes length should match"
+        );
 
         let vocab_public = get_vocabulary_bank_settings();
         let vocab_internal = build_vocabulary_bank_settings();
 
-        match (&vocab_public.sortable_attributes, &vocab_internal.sortable_attributes) {
-            (Setting::Set(a), Setting::Set(b)) => assert_eq!(a, b),
-            _ => panic!("sortable_attributes: both should be Set"),
-        }
-        match (&vocab_public.filterable_attributes, &vocab_internal.filterable_attributes) {
-            (Setting::Set(a), Setting::Set(b)) => assert_eq!(a.len(), b.len()),
-            _ => panic!("filterable_attributes: both should be Set"),
-        }
+        assert_eq!(
+            vocab_public.sortable_attributes.as_ref().unwrap(),
+            vocab_internal.sortable_attributes.as_ref().unwrap(),
+            "sortable_attributes should match"
+        );
+        assert_eq!(
+            vocab_public.filterable_attributes.as_ref().unwrap().len(),
+            vocab_internal.filterable_attributes.as_ref().unwrap().len(),
+            "filterable_attributes length should match"
+        );
     }
 }

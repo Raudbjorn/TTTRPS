@@ -196,13 +196,13 @@ impl NPCVoiceConfig {
 /// Should be called during application startup.
 ///
 /// # Arguments
-/// * `meili` - Embedded MeilisearchLib instance
+/// * `meili` - Embedded Meilisearch instance
 ///
 /// # Returns
 /// * `Ok(())` - Initialization successful
 /// * `Err(String)` - If index creation fails
 pub fn initialize_npc_system(
-    meili: &meilisearch_lib::MeilisearchLib,
+    meili: &crate::core::engine::Meilisearch,
 ) -> std::result::Result<(), String> {
     log::info!("Initializing NPC generation system...");
 
@@ -215,7 +215,7 @@ pub fn initialize_npc_system(
 
 /// Get statistics about the NPC generation data.
 pub fn get_system_stats(
-    meili: &meilisearch_lib::MeilisearchLib,
+    meili: &crate::core::engine::Meilisearch,
 ) -> std::result::Result<NpcIndexStats, String> {
     get_npc_index_stats(meili).map_err(|e| e.to_string())
 }

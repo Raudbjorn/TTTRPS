@@ -29,7 +29,7 @@ use crate::core::archetype::{ArchetypeRegistry, VocabularyBankManager, SettingPa
 use crate::core::preprocess::{QueryPipeline, PreprocessConfig, DictionaryRebuildService};
 use crate::core::storage::SurrealStorage;
 use crate::database::Database;
-use meilisearch_lib::MeilisearchLib;
+use crate::core::engine::Meilisearch;
 
 // Re-export OAuth state types
 pub use super::oauth::{
@@ -45,7 +45,7 @@ pub use super::oauth::{
 pub struct AppState {
     pub llm_client: RwLock<Option<LLMClient>>,
     pub llm_config: RwLock<Option<LLMConfig>>,
-    pub llm_router: AsyncRwLock<LLMRouter>,
+    pub llm_router: Arc<AsyncRwLock<LLMRouter>>,
     pub llm_manager: Arc<AsyncRwLock<crate::core::llm::LLMManager>>,
     pub campaign_manager: CampaignManager,
     pub session_manager: SessionManager,
@@ -98,9 +98,9 @@ impl AppState {
     /// constructing AppState.
     ///
     /// # Arguments
-    /// * `meili` - Shared embedded MeilisearchLib instance for personality index operations
+    /// * `meili` - Shared embedded Meilisearch instance for personality index operations
     #[allow(clippy::type_complexity)]
-    pub fn init_defaults(meili: Arc<MeilisearchLib>) -> (
+    pub fn init_defaults(meili: Arc<Meilisearch>) -> (
         CampaignManager,
         SessionManager,
         NPCStore,
@@ -109,7 +109,7 @@ impl AppState {
         Arc<PersonalityStore>,
         Arc<PersonalityApplicationManager>,
         Arc<MeilisearchPipeline>,
-        AsyncRwLock<LLMRouter>,
+        Arc<AsyncRwLock<LLMRouter>>,
         VersionManager,
         WorldStateManager,
         RelationshipManager,
@@ -160,7 +160,7 @@ impl AppState {
         };
 
         // Personality Extension components
-        // Uses embedded MeilisearchLib directly (no HTTP server required)
+        // Uses embedded Meilisearch directly (no HTTP server required)
         let personality_index_manager = Arc::new(PersonalityIndexManager::new(meili));
 
         let template_store = Arc::new(SettingTemplateStore::from_manager(
@@ -210,7 +210,7 @@ impl AppState {
             personality_store,
             personality_manager,
             Arc::new(MeilisearchPipeline::with_defaults()),
-            AsyncRwLock::new(LLMRouter::new(RouterConfig::default())),
+            Arc::new(AsyncRwLock::new(LLMRouter::new(RouterConfig::default()))),
             VersionManager::default(),
             WorldStateManager::default(),
             RelationshipManager::default(),

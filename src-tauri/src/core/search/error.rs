@@ -32,24 +32,12 @@ pub enum SearchError {
     LlmProvider(String),
 }
 
-impl From<meilisearch_sdk::errors::Error> for SearchError {
-    fn from(e: meilisearch_sdk::errors::Error) -> Self {
-        SearchError::MeilisearchError(e.to_string())
-    }
-}
-
-impl From<meilisearch_lib::Error> for SearchError {
-    fn from(e: meilisearch_lib::Error) -> Self {
+impl From<crate::core::engine::Error> for SearchError {
+    fn from(e: crate::core::engine::Error) -> Self {
         match &e {
-            meilisearch_lib::Error::IndexNotFound(uid) => SearchError::IndexNotFound(uid.clone()),
-            meilisearch_lib::Error::DocumentNotFound(id) => {
+            crate::core::engine::Error::IndexNotFound(uid) => SearchError::IndexNotFound(uid.clone()),
+            crate::core::engine::Error::DocumentNotFound(id) => {
                 SearchError::DocumentNotFound(id.clone())
-            }
-            meilisearch_lib::Error::ChatNotConfigured => SearchError::RagNotConfigured,
-            meilisearch_lib::Error::ChatProvider(msg) => SearchError::LlmProvider(msg.clone()),
-            meilisearch_lib::Error::Config(msg) => SearchError::ConfigError(msg.clone()),
-            meilisearch_lib::Error::MissingDbPath => {
-                SearchError::ConfigError("database path is required".to_string())
             }
             _ => SearchError::MeilisearchError(e.to_string()),
         }

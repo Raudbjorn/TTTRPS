@@ -1,12 +1,12 @@
-//! RAG Configuration - wrapping meilisearch_lib::ChatConfig with TTRPG defaults
+//! RAG Configuration - wrapping crate::core::engine::ChatConfig with TTRPG defaults
 //!
 //! This module provides the core configuration types for RAG (Retrieval-Augmented
-//! Generation) in the TTRPG Assistant. It wraps `meilisearch_lib::ChatConfig`
+//! Generation) in the TTRPG Assistant. It wraps `crate::core::engine::ChatConfig`
 //! with sensible defaults for tabletop RPG content retrieval.
 
 use std::collections::HashMap;
 
-use meilisearch_lib::{ChatConfig, ChatIndexConfig, ChatPrompts, ChatSearchParams, ChatSource};
+use crate::core::engine::{ChatConfig, ChatIndexConfig, ChatPrompts, ChatSearchParams, ChatSource};
 use serde::{Deserialize, Serialize};
 
 use super::provider::LlmProvider;
@@ -171,7 +171,7 @@ impl Default for RagSettings {
     }
 }
 
-/// TTRPG-focused RAG configuration wrapping `meilisearch_lib::ChatConfig`.
+/// TTRPG-focused RAG configuration wrapping `crate::core::engine::ChatConfig`.
 ///
 /// Provides sensible defaults for tabletop RPG content retrieval while
 /// allowing full customization.
@@ -243,7 +243,7 @@ impl AsRef<ChatConfig> for RagConfig {
 ///
 /// # Returns
 ///
-/// A `ChatConfig` ready to be passed to `MeilisearchLib::set_chat_config`.
+/// A `ChatConfig` ready to be passed to `Meilisearch::set_chat_config`.
 pub fn build_ttrpg_chat_config(provider: LlmProvider, api_key: &str, model: &str) -> ChatConfig {
     let (source, base_url, deployment_id, api_version) = match &provider {
         LlmProvider::Anthropic => (ChatSource::Anthropic, None, None, None),

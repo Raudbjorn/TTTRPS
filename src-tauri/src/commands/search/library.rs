@@ -2,13 +2,11 @@
 //!
 //! Commands for listing, deleting, updating, and managing library documents.
 
-use std::time::Duration;
-
 use tauri::State;
 
 use crate::commands::AppState;
 use crate::core::search::{
-    all_indexes, LibraryDocumentMetadata, INDEX_LIBRARY_METADATA, TASK_TIMEOUT_SHORT_SECS,
+    all_indexes, LibraryDocumentMetadata, INDEX_LIBRARY_METADATA,
 };
 use super::types::{UpdateLibraryDocumentRequest, IngestResult, IngestProgress};
 
@@ -25,23 +23,23 @@ pub async fn list_library_documents(
 
     tokio::task::spawn_blocking(move || {
         // First check if the index exists
-        let index_exists = meili
-            .index_exists(INDEX_LIBRARY_METADATA)
-            .map_err(|e| e.to_string())?;
-
-        if !index_exists {
+        if !meili.index_exists(INDEX_LIBRARY_METADATA) {
             log::debug!("Library metadata index does not exist yet, returning empty list");
             return Ok(Vec::new());
         }
 
         // Get all documents from the library metadata index
         // Using a high limit since we want all documents
-        let (_total, docs) = meili
-            .get_documents(INDEX_LIBRARY_METADATA, 0, 10000)
+        let index = meili
+            .get_index(INDEX_LIBRARY_METADATA)
+            .map_err(|e| format!("Failed to get library metadata index: {}", e))?;
+
+        let result = index
+            .get_documents(0, 10000)
             .map_err(|e| format!("Failed to list library documents: {}", e))?;
 
         // Deserialize each document into LibraryDocumentMetadata
-        docs.into_iter()
+        result.documents.into_iter()
             .map(|doc| {
                 serde_json::from_value(doc)
                     .map_err(|e| format!("Failed to deserialize library document: {}", e))
@@ -65,9 +63,14 @@ pub async fn delete_library_document(
         log::info!("Deleting library document: {}", doc_id);
 
         // First, get the document to find its content_index
-        let doc = meili
-            .get_document(INDEX_LIBRARY_METADATA, &doc_id)
-            .map_err(|e| format!("Failed to get library document: {}", e))?;
+        let meta_index = meili
+            .get_index(INDEX_LIBRARY_METADATA)
+            .map_err(|e| format!("Failed to get library metadata index: {}", e))?;
+
+        let doc = meta_index
+            .get_document(&doc_id)
+            .map_err(|e| format!("Failed to get library document: {}", e))?
+            .ok_or_else(|| format!("Library document not found: {}", doc_id))?;
 
         let metadata: LibraryDocumentMetadata = serde_json::from_value(doc)
             .map_err(|e| format!("Failed to deserialize library document: {}", e))?;
@@ -82,15 +85,16 @@ pub async fn delete_library_document(
         // Delete content chunks from the content index
         // Content chunks have IDs that start with the document ID followed by a separator
         // We need to search for all documents with source matching this document
-        if let Ok(exists) = meili.index_exists(content_index) {
-            if exists {
+        if meili.index_exists(content_index) {
+            if let Ok(index) = meili.get_index(content_index) {
                 // Search for content chunks belonging to this document
                 // Using filter on source field which contains the document path/name
-                let search_query = meilisearch_lib::SearchQuery::empty()
-                    .with_pagination(0, 10000)
+                let search_query = crate::core::engine::SearchQuery::match_all()
+                    .with_offset(0)
+                    .with_limit(10000)
                     .with_attributes_to_retrieve(vec!["id".to_string()]);
 
-                if let Ok(results) = meili.search(content_index, search_query) {
+                if let Ok(results) = index.search(&search_query) {
                     // Collect IDs of chunks that belong to this document
                     // Chunk IDs typically follow the pattern: {doc_id}-{chunk_index}
                     let chunk_ids: Vec<String> = results
@@ -112,26 +116,18 @@ pub async fn delete_library_document(
                             content_index
                         );
 
-                        let task = meili
-                            .delete_documents_batch(content_index, chunk_ids)
+                        index
+                            .delete_documents(chunk_ids)
                             .map_err(|e| format!("Failed to delete content chunks: {}", e))?;
-
-                        meili
-                            .wait_for_task(task.uid, Some(Duration::from_secs(TASK_TIMEOUT_SHORT_SECS)))
-                            .map_err(|e| format!("Failed waiting for content deletion: {}", e))?;
                     }
                 }
             }
         }
 
         // Delete the metadata document
-        let task = meili
-            .delete_document(INDEX_LIBRARY_METADATA, &doc_id)
+        meta_index
+            .delete_document(&doc_id)
             .map_err(|e| format!("Failed to delete library document metadata: {}", e))?;
-
-        meili
-            .wait_for_task(task.uid, Some(Duration::from_secs(TASK_TIMEOUT_SHORT_SECS)))
-            .map_err(|e| format!("Failed waiting for metadata deletion: {}", e))?;
 
         log::info!("Successfully deleted library document: {}", doc_id);
         Ok(())
@@ -152,9 +148,14 @@ pub async fn update_library_document(
         log::info!("Updating library document metadata: {}", request.id);
 
         // Get the existing document
-        let doc = meili
-            .get_document(INDEX_LIBRARY_METADATA, &request.id)
-            .map_err(|e| format!("Failed to get library document: {}", e))?;
+        let index = meili
+            .get_index(INDEX_LIBRARY_METADATA)
+            .map_err(|e| format!("Failed to get library metadata index: {}", e))?;
+
+        let doc = index
+            .get_document(&request.id)
+            .map_err(|e| format!("Failed to get library document: {}", e))?
+            .ok_or_else(|| format!("Library document not found: {}", request.id))?;
 
         let mut metadata: LibraryDocumentMetadata = serde_json::from_value(doc)
             .map_err(|e| format!("Failed to deserialize library document: {}", e))?;
@@ -177,13 +178,9 @@ pub async fn update_library_document(
         let doc_value = serde_json::to_value(&metadata)
             .map_err(|e| format!("Failed to serialize library document: {}", e))?;
 
-        let task = meili
-            .add_documents(INDEX_LIBRARY_METADATA, vec![doc_value], Some("id".to_string()))
+        index
+            .add_documents(vec![doc_value], Some("id"))
             .map_err(|e| format!("Failed to save library document: {}", e))?;
-
-        meili
-            .wait_for_task(task.uid, Some(Duration::from_secs(TASK_TIMEOUT_SHORT_SECS)))
-            .map_err(|e| format!("Failed waiting for document update: {}", e))?;
 
         log::info!("Successfully updated library document: {}", request.id);
         Ok(metadata)
@@ -210,16 +207,16 @@ pub async fn rebuild_library_metadata(
 
         // Get existing library document IDs to avoid duplicates
         let existing_ids: HashSet<String> = {
-            let exists = meili
-                .index_exists(INDEX_LIBRARY_METADATA)
-                .map_err(|e| e.to_string())?;
+            if meili.index_exists(INDEX_LIBRARY_METADATA) {
+                let index = meili
+                    .get_index(INDEX_LIBRARY_METADATA)
+                    .map_err(|e| e.to_string())?;
 
-            if exists {
-                let (_total, docs) = meili
-                    .get_documents(INDEX_LIBRARY_METADATA, 0, 10000)
-                    .unwrap_or((0, Vec::new()));
+                let result = index
+                    .get_documents(0, 10000)
+                    .unwrap_or(crate::core::engine::DocumentsResult { documents: Vec::new(), total: 0, offset: 0, limit: 10000 });
 
-                docs.iter()
+                result.documents.iter()
                     .filter_map(|doc| doc.get("id").and_then(|v| v.as_str()).map(String::from))
                     .collect()
             } else {
@@ -236,16 +233,21 @@ pub async fn rebuild_library_metadata(
         let content_indexes = all_indexes();
 
         for index_name in content_indexes {
-            let exists = meili.index_exists(index_name).unwrap_or(false);
-            if !exists {
+            if !meili.index_exists(index_name) {
                 continue;
             }
 
             log::debug!("Scanning index: {}", index_name);
 
+            let index = match meili.get_index(index_name) {
+                Ok(idx) => idx,
+                Err(_) => continue,
+            };
+
             // Search for all documents in this index
-            let search_query = meilisearch_lib::SearchQuery::empty()
-                .with_pagination(0, 10000)
+            let search_query = crate::core::engine::SearchQuery::match_all()
+                .with_offset(0)
+                .with_limit(10000)
                 .with_attributes_to_retrieve(vec![
                     "id".to_string(),
                     "source".to_string(),
@@ -253,7 +255,7 @@ pub async fn rebuild_library_metadata(
                     "content".to_string(),
                 ]);
 
-            if let Ok(results) = meili.search(index_name, search_query) {
+            if let Ok(results) = index.search(&search_query) {
                 for hit in results.hits {
                     if let Some(source) = hit.document.get("source").and_then(|v| v.as_str()) {
                         let source = source.to_string();
@@ -331,13 +333,13 @@ pub async fn rebuild_library_metadata(
             let doc_value = serde_json::to_value(&metadata)
                 .map_err(|e| format!("Failed to serialize metadata: {}", e))?;
 
-            let task = meili
-                .add_documents(INDEX_LIBRARY_METADATA, vec![doc_value], Some("id".to_string()))
-                .map_err(|e| format!("Failed to add metadata document: {}", e))?;
+            let meta_index = meili
+                .get_index(INDEX_LIBRARY_METADATA)
+                .map_err(|e| format!("Failed to get library metadata index: {}", e))?;
 
-            meili
-                .wait_for_task(task.uid, Some(Duration::from_secs(TASK_TIMEOUT_SHORT_SECS)))
-                .map_err(|e| format!("Failed waiting for metadata add: {}", e))?;
+            meta_index
+                .add_documents(vec![doc_value], Some("id"))
+                .map_err(|e| format!("Failed to add metadata document: {}", e))?;
 
             created_count += 1;
             log::debug!("Created metadata for: {}", id);
@@ -380,9 +382,14 @@ pub async fn clear_and_reingest_document(
 
     // Step 1: Get the document metadata to find the file path
     let (file_path, source_type) = tokio::task::spawn_blocking(move || {
-        let doc = meili
-            .get_document(INDEX_LIBRARY_METADATA, &doc_id)
-            .map_err(|e| format!("Failed to get library document: {}", e))?;
+        let index = meili
+            .get_index(INDEX_LIBRARY_METADATA)
+            .map_err(|e| format!("Failed to get library metadata index: {}", e))?;
+
+        let doc = index
+            .get_document(&doc_id)
+            .map_err(|e| format!("Failed to get library document: {}", e))?
+            .ok_or_else(|| format!("Library document not found: {}", doc_id))?;
 
         let metadata: LibraryDocumentMetadata = serde_json::from_value(doc)
             .map_err(|e| format!("Failed to deserialize library document: {}", e))?;
@@ -438,14 +445,14 @@ pub async fn clear_and_reingest_document(
 /// # Arguments
 /// * `original_id` - If provided, preserves the original document ID (useful for re-ingestion)
 ///
-/// TODO: Phase 3 Migration - This function needs to be updated to work with EmbeddedSearch/MeilisearchLib:
+/// TODO: Phase 3 Migration - This function needs to be updated to work with EmbeddedSearch/Meilisearch:
 ///   1. MeilisearchPipeline::ingest_two_phase() currently takes &SearchClient (HTTP SDK)
 ///   2. Need to either:
-///      a) Update MeilisearchPipeline to accept &MeilisearchLib directly, OR
-///      b) Create an adapter that implements the required operations using MeilisearchLib
-///   3. save_library_document() also uses SearchClient - need to migrate to MeilisearchLib document ops
+///      a) Update MeilisearchPipeline to accept &Meilisearch directly, OR
+///      b) Create an adapter that implements the required operations using Meilisearch
+///   3. save_library_document() also uses SearchClient - need to migrate to Meilisearch document ops
 ///
-/// See: meili-dev/crates/meilisearch-lib/src/documents.rs for MeilisearchLib document operations
+/// See: meili-dev/crates/meilisearch-lib/src/documents.rs for Meilisearch document operations
 #[allow(unused_variables)]
 pub(crate) async fn ingest_document_with_progress_internal(
     path: String,
@@ -477,13 +484,13 @@ pub(crate) async fn ingest_document_with_progress_internal(
         source_name: source_name.clone(),
     });
 
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old implementation used:
     //   state.ingestion_pipeline.ingest_two_phase(&state.search_client, ...)
     //   state.search_client.save_library_document(&library_doc)
     //
     // The new implementation should use:
-    //   state.embedded_search.inner() -> &MeilisearchLib
+    //   state.embedded_search.inner() -> &Meilisearch
     //   meili.add_documents(uid, docs, primary_key) for indexing
     //   meili.search(uid, query) for retrieval
     //
@@ -491,7 +498,7 @@ pub(crate) async fn ingest_document_with_progress_internal(
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "ingest_document_with_progress_internal() called but not yet migrated to embedded MeilisearchLib. Path: {}",
+        "ingest_document_with_progress_internal() called but not yet migrated to embedded Meilisearch. Path: {}",
         path
     );
 

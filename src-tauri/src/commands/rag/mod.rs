@@ -13,7 +13,7 @@
 //! # Architecture
 //!
 //! ```text
-//! Frontend                     Backend                      MeilisearchLib
+//! Frontend                     Backend                      Meilisearch
 //! --------                     -------                      --------------
 //!    |                            |                              |
 //!    |-- configure_rag() -------->|                              |

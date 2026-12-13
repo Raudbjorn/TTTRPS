@@ -38,14 +38,14 @@ fn gen_err_to_string(err: impl std::fmt::Display) -> String {
 /// Create a GenerationOrchestrator from AppState
 ///
 /// TODO: GenerationOrchestrator::new expects Arc<SearchClient> which was the
-/// HTTP-based meilisearch_sdk client. With embedded MeilisearchLib, the orchestrator
+/// HTTP-based meilisearch_sdk client. With embedded Meilisearch, the orchestrator
 /// needs to be updated to accept EmbeddedSearch or remove the search_client dependency
 /// (it's marked #[allow(dead_code)] in the struct, so it may not be actively used).
 async fn get_orchestrator(
     _state: &State<'_, AppState>,
 ) -> Result<GenerationOrchestrator, String> {
     // TODO: GenerationOrchestrator::new expects Arc<SearchClient> which was the
-    // HTTP-based meilisearch_sdk client. With embedded MeilisearchLib, the orchestrator
+    // HTTP-based meilisearch_sdk client. With embedded Meilisearch, the orchestrator
     // needs to be updated to accept EmbeddedSearch or remove the search_client dependency
     // (it's marked #[allow(dead_code)] in the struct, so it may not be actively used).
     //
@@ -61,7 +61,7 @@ async fn get_orchestrator(
     //     database,
     // ))
 
-    Err("GenerationOrchestrator not yet migrated to MeilisearchLib. The search_client dependency needs to be removed or replaced with EmbeddedSearch.".to_string())
+    Err("GenerationOrchestrator not yet migrated to Meilisearch. The search_client dependency needs to be removed or replaced with EmbeddedSearch.".to_string())
 }
 
 /// Create an AcceptanceManager from AppState

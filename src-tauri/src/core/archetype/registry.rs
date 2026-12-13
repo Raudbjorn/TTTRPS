@@ -16,7 +16,7 @@
 //! # Dual-Client Architecture
 //!
 //! The registry uses two Meilisearch access paths:
-//! - **`MeilisearchLib` (embedded)**: For index management (create, configure, delete)
+//! - **`Meilisearch` (embedded)**: For index management (create, configure, delete)
 //!   via [`ArchetypeIndexManager`]. No HTTP overhead.
 //! - **`meilisearch_sdk::Client`**: For document CRUD operations (add, search, delete
 //!   documents). Connects to the embedded instance's HTTP interface.
@@ -49,8 +49,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lru::LruCache;
-use meilisearch_lib::MeilisearchLib;
-use meilisearch_sdk::client::Client;
+use crate::core::engine::Meilisearch;
 use tokio::sync::RwLock;
 
 use super::error::{ArchetypeError, Result};
@@ -155,8 +154,8 @@ pub struct ArchetypeRegistry {
     /// Caches resolved archetypes to avoid repeated resolution.
     cache: Arc<RwLock<LruCache<String, ResolvedArchetype>>>,
 
-    /// Meilisearch client for persistence and search.
-    meilisearch_client: Client,
+    /// Embedded Meilisearch instance for persistence and search.
+    meili: Arc<Meilisearch>,
 
     /// Event listeners (stub for future event system).
     event_listeners: Arc<RwLock<Vec<Box<dyn Fn(ArchetypeEvent) + Send + Sync>>>>,
@@ -172,7 +171,7 @@ impl ArchetypeRegistry {
     ///
     /// # Arguments
     ///
-    /// * `meili` - Shared reference to embedded MeilisearchLib (for index management)
+    /// * `meili` - Shared reference to embedded Meilisearch (for index management)
     /// * `meilisearch_client` - Initialized Meilisearch SDK client (for document CRUD)
     ///
     /// # Errors
@@ -186,26 +185,24 @@ impl ArchetypeRegistry {
     /// let client = Client::new("http://localhost:7700", None::<String>)?;
     /// let registry = ArchetypeRegistry::new(search.clone_inner(), client).await?;
     /// ```
-    pub async fn new(meili: Arc<MeilisearchLib>, meilisearch_client: Client) -> Result<Self> {
-        Self::with_cache_capacity(meili, meilisearch_client, DEFAULT_CACHE_CAPACITY).await
+    pub async fn new(meili: Arc<Meilisearch>) -> Result<Self> {
+        Self::with_cache_capacity(meili, DEFAULT_CACHE_CAPACITY).await
     }
 
     /// Create a new registry with custom cache capacity.
     ///
     /// # Arguments
     ///
-    /// * `meili` - Shared reference to embedded MeilisearchLib (for index management)
-    /// * `meilisearch_client` - Initialized Meilisearch SDK client (for document CRUD)
+    /// * `meili` - Shared reference to embedded Meilisearch (for index management and CRUD)
     /// * `cache_capacity` - Maximum number of resolved archetypes to cache
     pub async fn with_cache_capacity(
-        meili: Arc<MeilisearchLib>,
-        meilisearch_client: Client,
+        meili: Arc<Meilisearch>,
         cache_capacity: usize,
     ) -> Result<Self> {
-        // Ensure indexes exist (using embedded meilisearch-lib)
+        // Ensure indexes exist (using embedded Meilisearch)
         // Run in spawn_blocking to avoid blocking the async runtime during
         // synchronous index creation/settings operations.
-        let index_manager = ArchetypeIndexManager::new(meili);
+        let index_manager = ArchetypeIndexManager::new(meili.clone());
         tokio::task::spawn_blocking(move || index_manager.ensure_indexes())
             .await
             .map_err(|e| ArchetypeError::Meilisearch(
@@ -219,7 +216,7 @@ impl ArchetypeRegistry {
             cache: Arc::new(RwLock::new(LruCache::new(
                 NonZeroUsize::new(cache_capacity.max(1)).unwrap(),
             ))),
-            meilisearch_client,
+            meili,
             event_listeners: Arc::new(RwLock::new(Vec::new())),
         };
 
@@ -732,41 +729,56 @@ impl ArchetypeRegistry {
 
     /// Load archetypes from Meilisearch into memory.
     async fn load_from_meilisearch(&self) -> Result<()> {
-        let index = self.meilisearch_client.index(INDEX_ARCHETYPES);
+        use crate::core::engine::SearchQuery;
 
-        // Get all documents with pagination using search with empty query
-        let mut offset = 0;
-        let limit = 100;
+        let meili = self.meili.clone();
+        let uid = INDEX_ARCHETYPES.to_string();
 
-        loop {
-            let results: meilisearch_sdk::search::SearchResults<Archetype> = index
-                .search()
-                .with_query("")
-                .with_limit(limit)
-                .with_offset(offset)
-                .execute()
-                .await?;
+        let docs: Vec<Archetype> = tokio::task::spawn_blocking(move || {
+            let index = meili.get_index(&uid)
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Get index '{}': {}", uid, e)))?;
 
-            let count = results.hits.len();
+            let mut all_docs = Vec::new();
+            let mut offset = 0;
+            let limit = 100;
 
-            if count == 0 {
-                break;
-            }
+            loop {
+                let query = SearchQuery {
+                    q: Some(String::new()),
+                    limit,
+                    offset,
+                    ..Default::default()
+                };
 
-            {
-                let mut archetypes = self.archetypes.write().await;
-                for hit in results.hits {
-                    let archetype = hit.result;
-                    archetypes.insert(archetype.id.to_string(), archetype);
+                let result = index.search(&query)
+                    .map_err(|e| ArchetypeError::Meilisearch(format!("Search '{}': {}", uid, e)))?;
+
+                let count = result.hits.len();
+                if count == 0 {
+                    break;
+                }
+
+                for hit in &result.hits {
+                    match serde_json::from_value::<Archetype>(hit.document.clone()) {
+                        Ok(archetype) => all_docs.push(archetype),
+                        Err(e) => log::warn!("Failed to deserialize archetype: {}", e),
+                    }
+                }
+
+                offset += count;
+                if count < limit {
+                    break;
                 }
             }
 
-            offset += count;
+            Ok::<_, ArchetypeError>(all_docs)
+        })
+        .await
+        .map_err(|e| ArchetypeError::Meilisearch(format!("Task panicked: {}", e)))??;
 
-            // Check if we've fetched all documents
-            if count < limit {
-                break;
-            }
+        let mut archetypes = self.archetypes.write().await;
+        for archetype in docs {
+            archetypes.insert(archetype.id.to_string(), archetype);
         }
 
         Ok(())
@@ -774,32 +786,39 @@ impl ArchetypeRegistry {
 
     /// Persist an archetype to Meilisearch.
     async fn persist_archetype(&self, archetype: &Archetype) -> Result<()> {
-        let index = self.meilisearch_client.index(INDEX_ARCHETYPES);
+        let meili = self.meili.clone();
+        let uid = INDEX_ARCHETYPES.to_string();
+        let doc = serde_json::to_value(archetype)
+            .map_err(|e| ArchetypeError::Serialization(e))?;
 
-        let task = index.add_documents(&[archetype], Some("id")).await?;
-
-        task.wait_for_completion(
-            &self.meilisearch_client,
-            Some(Duration::from_millis(TASK_POLL_INTERVAL_MS)),
-            Some(Duration::from_secs(TASK_TIMEOUT_SECS)),
-        )
-        .await?;
+        tokio::task::spawn_blocking(move || {
+            let index = meili.get_index(&uid)
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Get index '{}': {}", uid, e)))?;
+            index.add_documents(vec![doc], Some("id"))
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Add document: {}", e)))?;
+            Ok::<_, ArchetypeError>(())
+        })
+        .await
+        .map_err(|e| ArchetypeError::Meilisearch(format!("Task panicked: {}", e)))??;
 
         Ok(())
     }
 
     /// Delete an archetype from Meilisearch.
     async fn delete_from_meilisearch(&self, id: &str) -> Result<()> {
-        let index = self.meilisearch_client.index(INDEX_ARCHETYPES);
+        let meili = self.meili.clone();
+        let uid = INDEX_ARCHETYPES.to_string();
+        let doc_id = id.to_string();
 
-        let task = index.delete_document(id).await?;
-
-        task.wait_for_completion(
-            &self.meilisearch_client,
-            Some(Duration::from_millis(TASK_POLL_INTERVAL_MS)),
-            Some(Duration::from_secs(TASK_TIMEOUT_SECS)),
-        )
-        .await?;
+        tokio::task::spawn_blocking(move || {
+            let index = meili.get_index(&uid)
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Get index '{}': {}", uid, e)))?;
+            index.delete_document(&doc_id)
+                .map_err(|e| ArchetypeError::Meilisearch(format!("Delete document '{}': {}", doc_id, e)))?;
+            Ok::<_, ArchetypeError>(())
+        })
+        .await
+        .map_err(|e| ArchetypeError::Meilisearch(format!("Task panicked: {}", e)))??;
 
         Ok(())
     }

@@ -98,7 +98,7 @@ pub use ttrpg::{
 };
 
 // Library repository trait
-pub use library::{LibraryRepository, LibraryRepositoryImpl};
+pub use library::LibraryRepository;
 
 // ============================================================================
 // Re-exports: Hybrid Search Engine (existing)

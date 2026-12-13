@@ -11,6 +11,7 @@ pub mod ingestion;
 pub mod commands;
 pub mod backstory_commands;
 pub mod oauth;
+pub mod tui;
 
 // Test modules
 #[cfg(test)]

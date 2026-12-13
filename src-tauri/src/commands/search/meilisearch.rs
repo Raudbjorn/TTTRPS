@@ -1,14 +1,13 @@
 //! Meilisearch Configuration Commands
 //!
 //! Commands for Meilisearch health checks, reindexing, and chat workspace configuration.
-//! Uses the embedded MeilisearchLib for direct in-process operations.
+//! Uses the embedded Meilisearch for direct in-process operations.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use tauri::State;
 
-use meilisearch_lib::{
+use crate::core::engine::{
     ChatConfig, ChatIndexConfig, ChatPrompts as MeiliChatPrompts, ChatSearchParams, ChatSource,
 };
 
@@ -22,7 +21,7 @@ use crate::core::meilisearch_chat::{
     GOOGLE_DEFAULT_MODEL, GROK_API_BASE_URL, GROK_DEFAULT_MODEL, GROQ_API_BASE_URL,
     GROQ_DEFAULT_MODEL, OAUTH_PROXY_API_KEY_PLACEHOLDER, OLLAMA_API_KEY_PLACEHOLDER,
     OLLAMA_DEFAULT_HOST, OLLAMA_DEFAULT_MODEL, OPENROUTER_API_BASE_URL,
-    TASK_COMPLETION_TIMEOUT_SECS, TOGETHER_API_BASE_URL,
+    TOGETHER_API_BASE_URL,
 };
 use crate::core::llm::model_selector::model_selector;
 
@@ -102,7 +101,7 @@ fn build_ttrpg_index_configs() -> HashMap<String, ChatIndexConfig> {
     configs
 }
 
-/// Build MeilisearchLib ChatPrompts by merging custom prompts with anti-filter defaults.
+/// Build Meilisearch ChatPrompts by merging custom prompts with anti-filter defaults.
 ///
 /// Custom prompts override defaults where provided. The anti-filter search parameter
 /// prompts are always included to prevent LLM filter hallucination errors.
@@ -137,7 +136,7 @@ fn build_prompts(custom_prompts: Option<&ChatPrompts>) -> MeiliChatPrompts {
     }
 }
 
-/// Map a ChatProviderConfig to a meilisearch_lib::ChatConfig.
+/// Map a ChatProviderConfig to a crate::core::engine::ChatConfig.
 ///
 /// # Provider Mapping
 ///
@@ -391,7 +390,7 @@ fn map_provider_to_chat_config(
     Ok(config)
 }
 
-/// Map a meilisearch_lib::ChatConfig back to ChatWorkspaceSettings with masked API key.
+/// Map a crate::core::engine::ChatConfig back to ChatWorkspaceSettings with masked API key.
 fn map_config_to_settings(config: &ChatConfig) -> ChatWorkspaceSettings {
     let source = match config.source {
         ChatSource::OpenAi => ChatLLMSource::OpenAi,
@@ -605,12 +604,12 @@ pub async fn check_meilisearch_health(
     let health = meili.health();
     let healthy = health.status == "available";
 
-    // Gather per-index document counts via spawn_blocking (synchronous MeilisearchLib API)
+    // Gather per-index document counts via spawn_blocking (synchronous Meilisearch API)
     let meili_stats = state.embedded_search.clone_inner();
     let counts = tokio::task::spawn_blocking(move || -> Result<HashMap<String, u64>, String> {
         let mut counts = HashMap::new();
-        let (_, indexes) = meili_stats
-            .list_indexes(0, 200)
+        let (indexes, _total) = meili_stats
+            .list_indexes_with_pagination(0, 200)
             .map_err(|e| format!("Failed to list indexes: {}", e))?;
         for index in indexes {
             match meili_stats.index_stats(&index.uid) {
@@ -678,28 +677,18 @@ pub async fn reindex_library(
             log::info!("reindex_library: clearing documents from index '{}'", name);
 
             let uid = name.clone();
-            let task = tokio::task::spawn_blocking(move || {
-                meili.delete_all_documents(&uid)
+            let deleted = tokio::task::spawn_blocking(move || {
+                let index = meili.get_index(&uid)?;
+                index.clear()
             })
             .await
             .map_err(|e| format!("Task join error: {}", e))?
             .map_err(|e| format!("Failed to clear index '{}': {}", name, e))?;
 
-            // Wait for task completion with 60s timeout
-            let task_id = task.uid;
-            let meili2 = state.embedded_search.clone_inner();
-            let completed = tokio::task::spawn_blocking(move || {
-                meili2.wait_for_task(task_id, Some(Duration::from_secs(TASK_COMPLETION_TIMEOUT_SECS)))
-            })
-            .await
-            .map_err(|e| format!("Task join error: {}", e))?
-            .map_err(|e| format!("Timeout waiting for reindex of '{}': {}", name, e))?;
-
             log::info!(
-                "reindex_library: cleared index '{}', task {} status: {:?}",
+                "reindex_library: cleared index '{}', {} documents removed",
                 name,
-                completed.uid,
-                completed.status
+                deleted
             );
 
             Ok(format!(
@@ -719,8 +708,8 @@ pub async fn reindex_library(
             loop {
                 let meili_list = state.embedded_search.clone_inner();
                 let current_offset = offset;
-                let (total, page) = tokio::task::spawn_blocking(move || {
-                    meili_list.list_indexes(current_offset, PAGE_SIZE)
+                let (page, total) = tokio::task::spawn_blocking(move || {
+                    meili_list.list_indexes_with_pagination(current_offset, PAGE_SIZE)
                 })
                 .await
                 .map_err(|e| format!("Task join error: {}", e))?
@@ -757,27 +746,13 @@ pub async fn reindex_library(
                 let uid = index.uid.clone();
                 let meili_del = state.embedded_search.clone_inner();
 
-                match tokio::task::spawn_blocking(move || meili_del.delete_all_documents(&uid))
-                    .await
+                match tokio::task::spawn_blocking(move || {
+                    let idx = meili_del.get_index(&uid)?;
+                    idx.clear()
+                })
+                .await
                 {
-                    Ok(Ok(task)) => {
-                        let task_id = task.uid;
-                        let meili_wait = state.embedded_search.clone_inner();
-
-                        match tokio::task::spawn_blocking(move || {
-                            meili_wait.wait_for_task(task_id, Some(Duration::from_secs(TASK_COMPLETION_TIMEOUT_SECS)))
-                        })
-                        .await
-                        {
-                            Ok(Ok(_)) => cleared.push(index.uid.clone()),
-                            Ok(Err(e)) => {
-                                errors.push(format!("{}: {}", index.uid, e));
-                            }
-                            Err(e) => {
-                                errors.push(format!("{}: join error: {}", index.uid, e));
-                            }
-                        }
-                    }
+                    Ok(Ok(_)) => cleared.push(index.uid.clone()),
                     Ok(Err(e)) => {
                         errors.push(format!("{}: {}", index.uid, e));
                     }
@@ -823,7 +798,7 @@ pub fn list_chat_providers() -> Vec<ChatProviderInfo> {
 
 /// Configure the global Meilisearch chat with a specific LLM provider.
 ///
-/// Maps the provided `ChatProviderConfig` to a `meilisearch_lib::ChatConfig` and
+/// Maps the provided `ChatProviderConfig` to a `crate::core::engine::ChatConfig` and
 /// sets it on the embedded Meilisearch instance. The configuration is global (not
 /// per-workspace) and takes effect immediately.
 #[tauri::command]

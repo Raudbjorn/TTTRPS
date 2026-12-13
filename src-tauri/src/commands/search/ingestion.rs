@@ -17,7 +17,7 @@ use super::types::{IngestOptions, TwoPhaseIngestResult, IngestResult, IngestProg
 /// This is a convenience wrapper around `ingest_document_two_phase` that
 /// uses the two-phase workflow (extract → raw index → chunk index).
 ///
-/// TODO: Phase 3 Migration - Update to use EmbeddedSearch/MeilisearchLib
+/// TODO: Phase 3 Migration - Update to use EmbeddedSearch/Meilisearch
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn ingest_document(
@@ -32,19 +32,19 @@ pub async fn ingest_document(
 
     let _opts = options.unwrap_or_default();
 
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old implementation used:
     //   state.ingestion_pipeline.ingest_two_phase(&state.search_client, ...)
     //
     // The new implementation should use:
-    //   state.embedded_search.inner() -> &MeilisearchLib
-    //   Update MeilisearchPipeline to work with MeilisearchLib
+    //   state.embedded_search.inner() -> &Meilisearch
+    //   Update MeilisearchPipeline to work with Meilisearch
     //
     // Access via: state.embedded_search.inner()
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "ingest_document() called but not yet migrated to embedded MeilisearchLib. Path: {}",
+        "ingest_document() called but not yet migrated to embedded Meilisearch. Path: {}",
         path
     );
 
@@ -63,7 +63,7 @@ pub async fn ingest_document(
 /// This enables page number attribution in search results by tracking
 /// which raw pages each chunk was derived from.
 ///
-/// TODO: Phase 3 Migration - Update MeilisearchPipeline to work with EmbeddedSearch/MeilisearchLib
+/// TODO: Phase 3 Migration - Update MeilisearchPipeline to work with EmbeddedSearch/Meilisearch
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn ingest_document_two_phase(
@@ -99,20 +99,20 @@ pub async fn ingest_document_two_phase(
         source_name: source_name.clone(),
     });
 
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old implementation used:
     //   pipeline.extract_to_raw(&state.search_client, ...) -> Phase 1
     //   pipeline.chunk_from_raw(&state.search_client, &extraction) -> Phase 2
     //
-    // The new implementation should update MeilisearchPipeline to accept &MeilisearchLib:
-    //   state.embedded_search.inner() -> &MeilisearchLib
+    // The new implementation should update MeilisearchPipeline to accept &Meilisearch:
+    //   state.embedded_search.inner() -> &Meilisearch
     //   meili.add_documents(uid, docs, primary_key) for indexing
     //
     // Access via: state.embedded_search.inner()
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "ingest_document_two_phase() called but not yet migrated to embedded MeilisearchLib. Path: {}",
+        "ingest_document_two_phase() called but not yet migrated to embedded Meilisearch. Path: {}",
         path
     );
 
@@ -136,7 +136,7 @@ pub async fn ingest_document_two_phase(
 /// This command imports JSON files that contain pre-extracted document layout
 /// with pages and elements, bypassing the extraction step.
 ///
-/// TODO: Phase 3 Migration - Update to use EmbeddedSearch/MeilisearchLib
+/// TODO: Phase 3 Migration - Update to use EmbeddedSearch/Meilisearch
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn import_layout_json(
@@ -174,19 +174,19 @@ pub async fn import_layout_json(
         source_name: source_name.clone(),
     });
 
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old implementation used:
     //   state.ingestion_pipeline.import_layout_json(&state.search_client, ...)
     //   state.ingestion_pipeline.chunk_from_raw(&state.search_client, &extraction)
     //
-    // The new implementation should update MeilisearchPipeline to accept &MeilisearchLib:
-    //   state.embedded_search.inner() -> &MeilisearchLib
+    // The new implementation should update MeilisearchPipeline to accept &Meilisearch:
+    //   state.embedded_search.inner() -> &Meilisearch
     //
     // Access via: state.embedded_search.inner()
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "import_layout_json() called but not yet migrated to embedded MeilisearchLib. Path: {}",
+        "import_layout_json() called but not yet migrated to embedded Meilisearch. Path: {}",
         path
     );
 
@@ -207,7 +207,7 @@ pub async fn import_layout_json(
 
 /// Ingest a PDF document using two-phase pipeline.
 ///
-/// TODO: Phase 3 Migration - Update to use EmbeddedSearch/MeilisearchLib
+/// TODO: Phase 3 Migration - Update to use EmbeddedSearch/Meilisearch
 #[tauri::command]
 #[allow(unused_variables)]
 pub async fn ingest_pdf(
@@ -219,7 +219,7 @@ pub async fn ingest_pdf(
         return Err(format!("File not found or is a directory: {}", path));
     }
 
-    // TODO: Migrate to embedded MeilisearchLib
+    // TODO: Migrate to embedded Meilisearch
     // The old implementation used:
     //   state.ingestion_pipeline.ingest_two_phase(&state.search_client, ...)
     //
@@ -227,7 +227,7 @@ pub async fn ingest_pdf(
     let _meili = state.embedded_search.inner();
 
     log::warn!(
-        "ingest_pdf() called but not yet migrated to embedded MeilisearchLib. Path: {}",
+        "ingest_pdf() called but not yet migrated to embedded Meilisearch. Path: {}",
         path
     );
 

@@ -1,11 +1,11 @@
 //! Search Query Commands
 //!
 //! Core search functionality including basic search and hybrid search.
-//! Uses embedded MeilisearchLib for direct Rust integration without HTTP.
+//! Uses embedded Meilisearch for direct Rust integration without HTTP.
 
 use std::time::Instant;
 
-use meilisearch_lib::{HybridQuery, SearchQuery};
+use crate::core::engine::{HybridQuery, SearchQuery};
 use tauri::State;
 
 use crate::commands::AppState;
@@ -63,19 +63,25 @@ pub async fn search(
 
         for index_uid in indexes_to_search {
             // Build search query
-            let mut search_query = SearchQuery::new(&query_clone);
-            search_query = search_query.with_pagination(0, opts.limit);
+            let mut search_query = SearchQuery::new(&query_clone)
+                .with_offset(0)
+                .with_limit(opts.limit)
+                .with_ranking_score(true);
 
             // Apply filter if present
             if let Some(ref filter_value) = filter {
                 search_query = search_query.with_filter(filter_value.clone());
             }
 
-            // Enable ranking scores
-            search_query.show_ranking_score = true;
-
-            // Execute search
-            match meili.search(index_uid, search_query) {
+            // Execute search via index
+            let index = match meili.get_index(index_uid) {
+                Ok(idx) => idx,
+                Err(e) => {
+                    log::warn!("Index '{}' not found: {}", index_uid, e);
+                    continue;
+                }
+            };
+            match index.search(&search_query) {
                 Ok(result) => {
                     for hit in result.hits {
                         if let Some(payload) = convert_hit_to_payload(&hit, index_uid) {
@@ -169,24 +175,33 @@ pub async fn hybrid_search(
 
         for index_uid in indexes_to_search {
             // Build hybrid search query
-            let hybrid_config = HybridQuery::new(semantic_ratio);
+            let hybrid_config = HybridQuery::new("default")
+                .with_semantic_ratio(semantic_ratio);
             let mut search_query = SearchQuery::new(&query_clone)
                 .with_hybrid(hybrid_config)
-                .with_pagination(0, opts.limit);
+                .with_offset(0)
+                .with_limit(opts.limit)
+                .with_ranking_score(true);
 
             // Apply filter if present
             if let Some(ref filter_value) = filter {
                 search_query = search_query.with_filter(filter_value.clone());
             }
 
-            // Enable ranking scores
-            search_query.show_ranking_score = true;
-
-            // Execute hybrid search
-            match meili.search(index_uid, search_query) {
+            // Execute hybrid search via index
+            let index = match meili.get_index(index_uid) {
+                Ok(idx) => idx,
+                Err(e) => {
+                    log::warn!("Index '{}' not found: {}", index_uid, e);
+                    hints.push(format!("Search unavailable for {}: {}", index_uid, e));
+                    continue;
+                }
+            };
+            match index.search(&search_query) {
                 Ok(result) => {
-                    if let Some(estimated) = result.estimated_total_hits {
-                        total_hits += estimated as usize;
+                    // Extract estimated total from hits_info
+                    if let crate::core::engine::HitsInfo::OffsetLimit { estimated_total_hits, .. } = &result.hits_info {
+                        total_hits += *estimated_total_hits;
                     }
 
                     // Track if semantic search found results
@@ -236,8 +251,8 @@ pub async fn hybrid_search(
             results: all_results,
             total_hits,
             original_query: query_clone,
-            expanded_query: None, // Query expansion handled by MeilisearchLib synonyms
-            corrected_query: None, // Typo tolerance handled by MeilisearchLib
+            expanded_query: None, // Query expansion handled by Meilisearch synonyms
+            corrected_query: None, // Typo tolerance handled by Meilisearch
             processing_time_ms,
             hints,
             within_target,
@@ -296,9 +311,9 @@ fn build_hybrid_filter_expression(opts: &HybridSearchOptions) -> Option<serde_js
     }
 }
 
-/// Convert a MeilisearchLib SearchHit to frontend SearchResultPayload
+/// Convert a Meilisearch SearchHit to frontend SearchResultPayload
 fn convert_hit_to_payload(
-    hit: &meilisearch_lib::SearchHit,
+    hit: &crate::core::engine::SearchHit,
     index: &str,
 ) -> Option<SearchResultPayload> {
     let doc = &hit.document;
@@ -349,9 +364,9 @@ fn convert_hit_to_payload(
     })
 }
 
-/// Convert a MeilisearchLib SearchHit to frontend HybridSearchResultPayload
+/// Convert a Meilisearch SearchHit to frontend HybridSearchResultPayload
 fn convert_hit_to_hybrid_payload(
-    hit: &meilisearch_lib::SearchHit,
+    hit: &crate::core::engine::SearchHit,
     index: &str,
     _rank: usize,
 ) -> Option<HybridSearchResultPayload> {

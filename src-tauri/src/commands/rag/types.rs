@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 /// LLM provider source.
 ///
-/// Matches meilisearch_lib::ChatSource but uses snake_case for frontend compatibility.
+/// Matches crate::core::engine::ChatSource but uses snake_case for frontend compatibility.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum RagProviderSource {
@@ -30,26 +30,26 @@ pub enum RagProviderSource {
     VLlm,
 }
 
-impl From<RagProviderSource> for meilisearch_lib::ChatSource {
+impl From<RagProviderSource> for crate::core::engine::ChatSource {
     fn from(source: RagProviderSource) -> Self {
         match source {
-            RagProviderSource::OpenAi => meilisearch_lib::ChatSource::OpenAi,
-            RagProviderSource::Anthropic => meilisearch_lib::ChatSource::Anthropic,
-            RagProviderSource::AzureOpenAi => meilisearch_lib::ChatSource::AzureOpenAi,
-            RagProviderSource::Mistral => meilisearch_lib::ChatSource::Mistral,
-            RagProviderSource::VLlm => meilisearch_lib::ChatSource::VLlm,
+            RagProviderSource::OpenAi => crate::core::engine::ChatSource::OpenAi,
+            RagProviderSource::Anthropic => crate::core::engine::ChatSource::Anthropic,
+            RagProviderSource::AzureOpenAi => crate::core::engine::ChatSource::AzureOpenAi,
+            RagProviderSource::Mistral => crate::core::engine::ChatSource::Mistral,
+            RagProviderSource::VLlm => crate::core::engine::ChatSource::VLlm,
         }
     }
 }
 
-impl From<meilisearch_lib::ChatSource> for RagProviderSource {
-    fn from(source: meilisearch_lib::ChatSource) -> Self {
+impl From<crate::core::engine::ChatSource> for RagProviderSource {
+    fn from(source: crate::core::engine::ChatSource) -> Self {
         match source {
-            meilisearch_lib::ChatSource::OpenAi => RagProviderSource::OpenAi,
-            meilisearch_lib::ChatSource::Anthropic => RagProviderSource::Anthropic,
-            meilisearch_lib::ChatSource::AzureOpenAi => RagProviderSource::AzureOpenAi,
-            meilisearch_lib::ChatSource::Mistral => RagProviderSource::Mistral,
-            meilisearch_lib::ChatSource::VLlm => RagProviderSource::VLlm,
+            crate::core::engine::ChatSource::OpenAi => RagProviderSource::OpenAi,
+            crate::core::engine::ChatSource::Anthropic => RagProviderSource::Anthropic,
+            crate::core::engine::ChatSource::AzureOpenAi => RagProviderSource::AzureOpenAi,
+            crate::core::engine::ChatSource::Mistral => RagProviderSource::Mistral,
+            crate::core::engine::ChatSource::VLlm => RagProviderSource::VLlm,
         }
     }
 }
@@ -75,9 +75,9 @@ pub struct RagPromptsPayload {
     pub search_index_uid_param: Option<String>,
 }
 
-impl From<RagPromptsPayload> for meilisearch_lib::ChatPrompts {
+impl From<RagPromptsPayload> for crate::core::engine::ChatPrompts {
     fn from(prompts: RagPromptsPayload) -> Self {
-        meilisearch_lib::ChatPrompts {
+        crate::core::engine::ChatPrompts {
             system: prompts.system,
             search_description: prompts.search_description,
             search_q_param: prompts.search_q_param,
@@ -87,8 +87,8 @@ impl From<RagPromptsPayload> for meilisearch_lib::ChatPrompts {
     }
 }
 
-impl From<meilisearch_lib::ChatPrompts> for RagPromptsPayload {
-    fn from(prompts: meilisearch_lib::ChatPrompts) -> Self {
+impl From<crate::core::engine::ChatPrompts> for RagPromptsPayload {
+    fn from(prompts: crate::core::engine::ChatPrompts) -> Self {
         RagPromptsPayload {
             system: prompts.system,
             search_description: prompts.search_description,
@@ -120,9 +120,9 @@ pub struct RagSearchParamsPayload {
     pub embedder: Option<String>,
 }
 
-impl From<RagSearchParamsPayload> for meilisearch_lib::ChatSearchParams {
+impl From<RagSearchParamsPayload> for crate::core::engine::ChatSearchParams {
     fn from(params: RagSearchParamsPayload) -> Self {
-        meilisearch_lib::ChatSearchParams {
+        crate::core::engine::ChatSearchParams {
             limit: params.limit,
             sort: params.sort,
             matching_strategy: params.matching_strategy,
@@ -132,8 +132,8 @@ impl From<RagSearchParamsPayload> for meilisearch_lib::ChatSearchParams {
     }
 }
 
-impl From<meilisearch_lib::ChatSearchParams> for RagSearchParamsPayload {
-    fn from(params: meilisearch_lib::ChatSearchParams) -> Self {
+impl From<crate::core::engine::ChatSearchParams> for RagSearchParamsPayload {
+    fn from(params: crate::core::engine::ChatSearchParams) -> Self {
         RagSearchParamsPayload {
             limit: params.limit,
             sort: params.sort,
@@ -161,9 +161,9 @@ pub struct RagIndexConfigPayload {
     pub search_params: Option<RagSearchParamsPayload>,
 }
 
-impl From<RagIndexConfigPayload> for meilisearch_lib::ChatIndexConfig {
+impl From<RagIndexConfigPayload> for crate::core::engine::ChatIndexConfig {
     fn from(config: RagIndexConfigPayload) -> Self {
-        meilisearch_lib::ChatIndexConfig {
+        crate::core::engine::ChatIndexConfig {
             description: config.description,
             template: config.template,
             max_bytes: config.max_bytes,
@@ -172,8 +172,8 @@ impl From<RagIndexConfigPayload> for meilisearch_lib::ChatIndexConfig {
     }
 }
 
-impl From<meilisearch_lib::ChatIndexConfig> for RagIndexConfigPayload {
-    fn from(config: meilisearch_lib::ChatIndexConfig) -> Self {
+impl From<crate::core::engine::ChatIndexConfig> for RagIndexConfigPayload {
+    fn from(config: crate::core::engine::ChatIndexConfig) -> Self {
         RagIndexConfigPayload {
             description: config.description,
             template: config.template,
@@ -227,9 +227,9 @@ impl RagConfigPayload {
     }
 }
 
-impl From<RagConfigPayload> for meilisearch_lib::ChatConfig {
+impl From<RagConfigPayload> for crate::core::engine::ChatConfig {
     fn from(config: RagConfigPayload) -> Self {
-        meilisearch_lib::ChatConfig {
+        crate::core::engine::ChatConfig {
             source: config.source.into(),
             api_key: config.api_key,
             base_url: config.base_url,
@@ -244,8 +244,8 @@ impl From<RagConfigPayload> for meilisearch_lib::ChatConfig {
     }
 }
 
-impl From<meilisearch_lib::ChatConfig> for RagConfigPayload {
-    fn from(config: meilisearch_lib::ChatConfig) -> Self {
+impl From<crate::core::engine::ChatConfig> for RagConfigPayload {
+    fn from(config: crate::core::engine::ChatConfig) -> Self {
         RagConfigPayload {
             source: config.source.into(),
             api_key: config.api_key,
@@ -290,24 +290,24 @@ pub enum RagMessageRole {
     Tool,
 }
 
-impl From<RagMessageRole> for meilisearch_lib::Role {
+impl From<RagMessageRole> for crate::core::engine::Role {
     fn from(role: RagMessageRole) -> Self {
         match role {
-            RagMessageRole::System => meilisearch_lib::Role::System,
-            RagMessageRole::User => meilisearch_lib::Role::User,
-            RagMessageRole::Assistant => meilisearch_lib::Role::Assistant,
-            RagMessageRole::Tool => meilisearch_lib::Role::Tool,
+            RagMessageRole::System => crate::core::engine::Role::System,
+            RagMessageRole::User => crate::core::engine::Role::User,
+            RagMessageRole::Assistant => crate::core::engine::Role::Assistant,
+            RagMessageRole::Tool => crate::core::engine::Role::Tool,
         }
     }
 }
 
-impl From<meilisearch_lib::Role> for RagMessageRole {
-    fn from(role: meilisearch_lib::Role) -> Self {
+impl From<crate::core::engine::Role> for RagMessageRole {
+    fn from(role: crate::core::engine::Role) -> Self {
         match role {
-            meilisearch_lib::Role::System => RagMessageRole::System,
-            meilisearch_lib::Role::User => RagMessageRole::User,
-            meilisearch_lib::Role::Assistant => RagMessageRole::Assistant,
-            meilisearch_lib::Role::Tool => RagMessageRole::Tool,
+            crate::core::engine::Role::System => RagMessageRole::System,
+            crate::core::engine::Role::User => RagMessageRole::User,
+            crate::core::engine::Role::Assistant => RagMessageRole::Assistant,
+            crate::core::engine::Role::Tool => RagMessageRole::Tool,
         }
     }
 }
@@ -325,9 +325,9 @@ pub struct RagMessagePayload {
     pub tool_call_id: Option<String>,
 }
 
-impl From<RagMessagePayload> for meilisearch_lib::Message {
+impl From<RagMessagePayload> for crate::core::engine::Message {
     fn from(msg: RagMessagePayload) -> Self {
-        meilisearch_lib::Message {
+        crate::core::engine::Message {
             role: msg.role.into(),
             content: msg.content,
             tool_call_id: msg.tool_call_id,
@@ -351,8 +351,8 @@ pub struct RagUsagePayload {
     pub total_tokens: u32,
 }
 
-impl From<meilisearch_lib::Usage> for RagUsagePayload {
-    fn from(usage: meilisearch_lib::Usage) -> Self {
+impl From<crate::core::engine::Usage> for RagUsagePayload {
+    fn from(usage: crate::core::engine::Usage) -> Self {
         RagUsagePayload {
             prompt_tokens: usage.prompt_tokens,
             completion_tokens: usage.completion_tokens,
@@ -382,8 +382,8 @@ pub struct RagResponsePayload {
     pub usage: Option<RagUsagePayload>,
 }
 
-impl From<meilisearch_lib::ChatResponse> for RagResponsePayload {
-    fn from(response: meilisearch_lib::ChatResponse) -> Self {
+impl From<crate::core::engine::ChatResponse> for RagResponsePayload {
+    fn from(response: crate::core::engine::ChatResponse) -> Self {
         RagResponsePayload {
             content: response.content,
             sources: response.sources.into_iter().map(|id| RagSourcePayload { id }).collect(),
@@ -447,8 +447,8 @@ mod tests {
     #[test]
     fn test_rag_provider_source_conversion() {
         let rag_source = RagProviderSource::Anthropic;
-        let meili_source: meilisearch_lib::ChatSource = rag_source.into();
-        assert_eq!(meili_source, meilisearch_lib::ChatSource::Anthropic);
+        let meili_source: crate::core::engine::ChatSource = rag_source.into();
+        assert_eq!(meili_source, crate::core::engine::ChatSource::Anthropic);
 
         let back: RagProviderSource = meili_source.into();
         assert_eq!(back, RagProviderSource::Anthropic);
@@ -526,8 +526,8 @@ mod tests {
             tool_call_id: None,
         };
 
-        let meili_msg: meilisearch_lib::Message = payload.into();
-        assert_eq!(meili_msg.role, meilisearch_lib::Role::User);
+        let meili_msg: crate::core::engine::Message = payload.into();
+        assert_eq!(meili_msg.role, crate::core::engine::Role::User);
         assert_eq!(meili_msg.content, "Hello");
     }
 }

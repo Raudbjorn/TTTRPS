@@ -90,10 +90,22 @@ fn main() {
                 vm
             };
 
+            // Create the LLM router and wire it as the engine's LLM backend
+            let llm_router = std::sync::Arc::new(
+                tokio::sync::RwLock::new(ttrpg_assistant::core::llm::router::LLMRouter::with_defaults())
+            );
+            {
+                let backend = std::sync::Arc::new(
+                    ttrpg_assistant::core::llm::RouterLlmBackend::new(llm_router.clone())
+                );
+                embedded_search.inner().set_llm_backend(backend);
+                log::info!("LLM backend wired into embedded Meilisearch engine");
+            }
+
             app.manage(commands::AppState {
                 llm_client: std::sync::RwLock::new(None),
                 llm_config: std::sync::RwLock::new(commands::load_llm_config_disk(app.handle())),
-                llm_router: tokio::sync::RwLock::new(ttrpg_assistant::core::llm::router::LLMRouter::with_defaults()),
+                llm_router: llm_router.clone(),
                 campaign_manager: cm,
                 session_manager: sm,
                 npc_store: ns,

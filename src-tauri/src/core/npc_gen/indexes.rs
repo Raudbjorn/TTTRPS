@@ -9,9 +9,8 @@
 //! Uses embedded meilisearch-lib (no HTTP server required).
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
-use meilisearch_lib::{FilterableAttributesRule, MeilisearchLib, Setting, Settings, Unchecked};
+use crate::core::engine::{Meilisearch, Settings};
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -32,9 +31,6 @@ pub enum NpcIndexError {
 
     #[error("Failed to update settings for '{index}': {detail}")]
     Settings { index: String, detail: String },
-
-    #[error("Task wait failed for index '{index}': {detail}")]
-    TaskFailed { index: String, detail: String },
 
     #[error("Failed to clear index '{index}': {detail}")]
     Clear { index: String, detail: String },
@@ -58,9 +54,6 @@ pub const INDEX_NAME_COMPONENTS: &str = "ttrpg_name_components";
 
 /// Index for exclamation templates
 pub const INDEX_EXCLAMATION_TEMPLATES: &str = "ttrpg_exclamation_templates";
-
-/// Default task timeout for index operations (30 seconds)
-const INDEX_TIMEOUT: Duration = Duration::from_secs(30);
 
 // ============================================================================
 // Index Document Types
@@ -138,72 +131,57 @@ pub struct ExclamationTemplateDocument {
 // ============================================================================
 
 /// Build settings for the vocabulary banks index.
-fn vocabulary_settings() -> Settings<Unchecked> {
-    let filterable = vec![
-        FilterableAttributesRule::Field("culture".to_string()),
-        FilterableAttributesRule::Field("role".to_string()),
-        FilterableAttributesRule::Field("race".to_string()),
-        FilterableAttributesRule::Field("category".to_string()),
-        FilterableAttributesRule::Field("formality".to_string()),
-        FilterableAttributesRule::Field("bank_id".to_string()),
-        FilterableAttributesRule::Field("tags".to_string()),
-    ];
-
-    Settings {
-        searchable_attributes: Setting::Set(vec![
-            "phrase".to_string(),
-            "category".to_string(),
-            "bank_id".to_string(),
-            "tags".to_string(),
+fn vocabulary_settings() -> Settings {
+    Settings::new()
+        .with_searchable_attributes(vec![
+            "phrase".into(),
+            "category".into(),
+            "bank_id".into(),
+            "tags".into(),
         ])
-        .into(),
-        filterable_attributes: Setting::Set(filterable),
-        sortable_attributes: Setting::Set(BTreeSet::from(["frequency".to_string()])),
-        ..Default::default()
-    }
+        .with_filterable_attributes(vec![
+            "culture".into(),
+            "role".into(),
+            "race".into(),
+            "category".into(),
+            "formality".into(),
+            "bank_id".into(),
+            "tags".into(),
+        ])
+        .with_sortable_attributes(BTreeSet::from(["frequency".to_string()]))
 }
 
 /// Build settings for the name components index.
-fn name_components_settings() -> Settings<Unchecked> {
-    let filterable = vec![
-        FilterableAttributesRule::Field("culture".to_string()),
-        FilterableAttributesRule::Field("component_type".to_string()),
-        FilterableAttributesRule::Field("gender".to_string()),
-        FilterableAttributesRule::Field("phonetic_tags".to_string()),
-    ];
-
-    Settings {
-        searchable_attributes: Setting::Set(vec![
-            "component".to_string(),
-            "meaning".to_string(),
-            "phonetic_tags".to_string(),
+fn name_components_settings() -> Settings {
+    Settings::new()
+        .with_searchable_attributes(vec![
+            "component".into(),
+            "meaning".into(),
+            "phonetic_tags".into(),
         ])
-        .into(),
-        filterable_attributes: Setting::Set(filterable),
-        sortable_attributes: Setting::Set(BTreeSet::from(["frequency".to_string()])),
-        ..Default::default()
-    }
+        .with_filterable_attributes(vec![
+            "culture".into(),
+            "component_type".into(),
+            "gender".into(),
+            "phonetic_tags".into(),
+        ])
+        .with_sortable_attributes(BTreeSet::from(["frequency".to_string()]))
 }
 
 /// Build settings for the exclamation templates index.
-fn exclamation_settings() -> Settings<Unchecked> {
-    let filterable = vec![
-        FilterableAttributesRule::Field("culture".to_string()),
-        FilterableAttributesRule::Field("intensity".to_string()),
-        FilterableAttributesRule::Field("emotion".to_string()),
-        FilterableAttributesRule::Field("religious".to_string()),
-    ];
-
-    Settings {
-        searchable_attributes: Setting::Set(vec![
-            "template".to_string(),
-            "emotion".to_string(),
+fn exclamation_settings() -> Settings {
+    Settings::new()
+        .with_searchable_attributes(vec![
+            "template".into(),
+            "emotion".into(),
         ])
-        .into(),
-        filterable_attributes: Setting::Set(filterable),
-        sortable_attributes: Setting::Set(BTreeSet::from(["frequency".to_string()])),
-        ..Default::default()
-    }
+        .with_filterable_attributes(vec![
+            "culture".into(),
+            "intensity".into(),
+            "emotion".into(),
+            "religious".into(),
+        ])
+        .with_sortable_attributes(BTreeSet::from(["frequency".to_string()]))
 }
 
 // ============================================================================
@@ -215,45 +193,36 @@ fn exclamation_settings() -> Settings<Unchecked> {
 /// This is idempotent: calling it multiple times is safe. If the index
 /// already exists, only settings are updated.
 fn ensure_single_index(
-    meili: &MeilisearchLib,
+    meili: &Meilisearch,
     uid: &str,
-    settings: Settings<Unchecked>,
+    settings: Settings,
 ) -> Result<(), NpcIndexError> {
-    let exists = meili
-        .index_exists(uid)
-        .map_err(|e| NpcIndexError::Check {
-            index: uid.to_string(),
-            detail: e.to_string(),
-        })?;
-
-    if !exists {
+    if !meili.index_exists(uid) {
         log::info!("Index '{}' not found, creating...", uid);
-        let task = meili
-            .create_index(uid, Some("id".to_string()))
+        let index = meili
+            .create_index(uid, Some("id"))
             .map_err(|e| NpcIndexError::Create {
                 index: uid.to_string(),
                 detail: e.to_string(),
             })?;
-        meili
-            .wait_for_task(task.uid, Some(INDEX_TIMEOUT))
-            .map_err(|e| NpcIndexError::TaskFailed {
+        index.update_settings(&settings)
+            .map_err(|e| NpcIndexError::Settings {
+                index: uid.to_string(),
+                detail: e.to_string(),
+            })?;
+    } else {
+        let index = meili
+            .get_index(uid)
+            .map_err(|e| NpcIndexError::Settings {
+                index: uid.to_string(),
+                detail: e.to_string(),
+            })?;
+        index.update_settings(&settings)
+            .map_err(|e| NpcIndexError::Settings {
                 index: uid.to_string(),
                 detail: e.to_string(),
             })?;
     }
-
-    let task = meili
-        .update_settings(uid, settings)
-        .map_err(|e| NpcIndexError::Settings {
-            index: uid.to_string(),
-            detail: e.to_string(),
-        })?;
-    meili
-        .wait_for_task(task.uid, Some(INDEX_TIMEOUT))
-        .map_err(|e| NpcIndexError::TaskFailed {
-            index: uid.to_string(),
-            detail: e.to_string(),
-        })?;
 
     log::debug!("Configured index '{}'", uid);
     Ok(())
@@ -265,12 +234,12 @@ fn ensure_single_index(
 /// Indexes that already exist will have their settings updated.
 ///
 /// # Arguments
-/// * `meili` - Embedded MeilisearchLib instance
+/// * `meili` - Embedded Meilisearch instance
 ///
 /// # Returns
 /// * `Ok(())` - All indexes created/verified successfully
 /// * `Err(NpcIndexError)` - If index creation or configuration fails
-pub fn ensure_npc_indexes(meili: &MeilisearchLib) -> Result<(), NpcIndexError> {
+pub fn ensure_npc_indexes(meili: &Meilisearch) -> Result<(), NpcIndexError> {
     log::info!("Ensuring NPC generation indexes exist...");
 
     ensure_single_index(meili, INDEX_VOCABULARY_BANKS, vocabulary_settings())?;
@@ -312,7 +281,7 @@ pub struct NpcIndexStats {
 ///
 /// # Arguments
 /// * `meili` - Embedded Meilisearch instance
-pub fn get_npc_index_stats(meili: &MeilisearchLib) -> Result<NpcIndexStats, NpcIndexError> {
+pub fn get_npc_index_stats(meili: &Meilisearch) -> Result<NpcIndexStats, NpcIndexError> {
     let mut stats = NpcIndexStats::default();
 
     // Get vocabulary phrase count
@@ -364,7 +333,7 @@ pub fn get_npc_index_stats(meili: &MeilisearchLib) -> Result<NpcIndexStats, NpcI
 ///
 /// # Warning
 /// This will delete all indexed NPC generation data!
-pub fn clear_npc_indexes(meili: &MeilisearchLib) -> Result<(), NpcIndexError> {
+pub fn clear_npc_indexes(meili: &Meilisearch) -> Result<(), NpcIndexError> {
     log::warn!("Clearing all NPC generation indexes!");
 
     for index_name in [
@@ -372,29 +341,11 @@ pub fn clear_npc_indexes(meili: &MeilisearchLib) -> Result<(), NpcIndexError> {
         INDEX_NAME_COMPONENTS,
         INDEX_EXCLAMATION_TEMPLATES,
     ] {
-        log::info!("Clearing index '{}'...", index_name);
-
-        // Only clear if the index exists
-        let exists = meili.index_exists(index_name).map_err(|e| NpcIndexError::Check {
-            index: index_name.to_string(),
-            detail: e.to_string(),
-        })?;
-
-        if exists {
-            let task = meili
-                .delete_all_documents(index_name)
-                .map_err(|e| NpcIndexError::Clear {
-                    index: index_name.to_string(),
-                    detail: e.to_string(),
-                })?;
-
-            meili
-                .wait_for_task(task.uid, Some(INDEX_TIMEOUT))
-                .map_err(|e| NpcIndexError::TaskFailed {
-                    index: index_name.to_string(),
-                    detail: e.to_string(),
-                })?;
-
+        if meili.index_exists(index_name) {
+            meili.delete_index(index_name).map_err(|e| NpcIndexError::Clear {
+                index: index_name.to_string(),
+                detail: e.to_string(),
+            })?;
             log::info!("Cleared index '{}' successfully", index_name);
         } else {
             log::debug!("Index '{}' doesn't exist, skipping", index_name);

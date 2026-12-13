@@ -15,6 +15,7 @@
 
 pub mod client;
 pub mod cost;
+pub mod engine_backend;
 pub mod health;
 pub mod model_selector;
 pub mod proxy;
@@ -39,6 +40,9 @@ pub use providers::*;
 
 // Re-export proxy types
 pub use proxy::LLMProxyService;
+
+// Re-export engine backend adapter
+pub use engine_backend::RouterLlmBackend;
 
 // Re-export session types
 pub use session::{

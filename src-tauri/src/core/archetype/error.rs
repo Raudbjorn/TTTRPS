@@ -199,12 +199,6 @@ pub enum ArchetypeError {
     },
 }
 
-impl From<meilisearch_sdk::errors::Error> for ArchetypeError {
-    fn from(e: meilisearch_sdk::errors::Error) -> Self {
-        ArchetypeError::Meilisearch(e.to_string())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

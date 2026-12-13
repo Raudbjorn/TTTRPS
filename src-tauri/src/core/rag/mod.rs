@@ -6,7 +6,7 @@
 //!
 //! # Components
 //!
-//! - `RagConfig`: Main configuration wrapper for `meilisearch_lib::ChatConfig`
+//! - `RagConfig`: Main configuration wrapper for `crate::core::engine::ChatConfig`
 //! - `RagConfigBuilder`: Builder pattern for flexible configuration
 //! - `TtrpgIndex`: Enum of known TTRPG content indexes
 //! - `LlmProvider`: Enum of supported LLM providers (Anthropic, OpenAI, Ollama, etc.)

@@ -7,7 +7,7 @@
 mod tests {
     use crate::core::search::EmbeddedSearch;
     use crate::core::meilisearch_pipeline::MeilisearchPipeline;
-    use meilisearch_lib::SearchQuery;
+    use crate::core::engine::SearchQuery;
     use tempfile::TempDir;
 
     /// Test helper to create a temporary embedded instance
