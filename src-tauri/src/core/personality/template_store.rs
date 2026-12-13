@@ -38,7 +38,8 @@
 //! ```
 
 use super::errors::{PersonalityExtensionError, TemplateError};
-use super::meilisearch::{escape_filter_value, PersonalityIndexManager};
+use crate::core::search::escape_filter_value;
+use super::meilisearch::PersonalityIndexManager;
 use super::templates::SettingTemplate;
 use super::types::{PersonalityId, TemplateDocument, TemplateId};
 use crate::core::personality_base::PersonalityProfile;

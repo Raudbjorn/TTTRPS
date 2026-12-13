@@ -21,7 +21,8 @@
 
 use super::context::GameplayContext;
 use super::errors::{BlendRuleError, PersonalityExtensionError};
-use super::meilisearch::{escape_filter_value, PersonalityIndexManager};
+use crate::core::search::escape_filter_value;
+use super::meilisearch::PersonalityIndexManager;
 use super::types::{BlendRule, BlendRuleDocument, BlendRuleId, PersonalityId};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};

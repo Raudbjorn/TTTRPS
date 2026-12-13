@@ -52,6 +52,7 @@ pub struct EmbeddingConfig {
     /// API endpoint (for Ollama or custom OpenAI)
     pub endpoint: Option<String>,
     /// API key (for OpenAI)
+    #[serde(skip_serializing)]
     pub api_key: Option<String>,
     /// Embedding dimensions (for validation)
     pub dimensions: Option<usize>,

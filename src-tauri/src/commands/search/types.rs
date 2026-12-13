@@ -183,6 +183,7 @@ pub struct EmbedderConfigRequest {
     /// Provider type: "openAi", "ollama", or "huggingFace"
     pub provider: String,
     /// API key (for OpenAI)
+    #[serde(skip_serializing)]
     pub api_key: Option<String>,
     /// Model name (e.g., "text-embedding-3-small", "nomic-embed-text")
     pub model: Option<String>,

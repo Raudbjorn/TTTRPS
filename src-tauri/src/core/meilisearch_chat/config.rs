@@ -199,6 +199,7 @@ impl ChatWorkspaceSettings {
 pub enum ChatProviderConfig {
     /// OpenAI (native Meilisearch support)
     OpenAI {
+        #[serde(skip_serializing)]
         api_key: String,
         #[serde(default)]
         model: Option<String>,
@@ -207,6 +208,7 @@ pub enum ChatProviderConfig {
     },
     /// Anthropic Claude (via proxy)
     Claude {
+        #[serde(skip_serializing)]
         api_key: String,
         #[serde(default)]
         model: Option<String>,
@@ -215,6 +217,7 @@ pub enum ChatProviderConfig {
     },
     /// Mistral (native Meilisearch support)
     Mistral {
+        #[serde(skip_serializing)]
         api_key: String,
         #[serde(default)]
         model: Option<String>,
@@ -226,17 +229,20 @@ pub enum ChatProviderConfig {
     },
     /// Google (API key-based)
     Google {
+        #[serde(skip_serializing)]
         api_key: String,
         #[serde(default)]
         model: Option<String>,
     },
     /// OpenRouter (via proxy)
     OpenRouter {
+        #[serde(skip_serializing)]
         api_key: String,
         model: String,
     },
     /// Azure OpenAI (native Meilisearch support)
     AzureOpenAI {
+        #[serde(skip_serializing)]
         api_key: String,
         base_url: String,
         deployment_id: String,
@@ -244,26 +250,31 @@ pub enum ChatProviderConfig {
     },
     /// Groq (via proxy)
     Groq {
+        #[serde(skip_serializing)]
         api_key: String,
         model: String,
     },
     /// Together.ai (via proxy)
     Together {
+        #[serde(skip_serializing)]
         api_key: String,
         model: String,
     },
     /// Cohere (via proxy)
     Cohere {
+        #[serde(skip_serializing)]
         api_key: String,
         model: String,
     },
     /// DeepSeek (via proxy)
     DeepSeek {
+        #[serde(skip_serializing)]
         api_key: String,
         model: String,
     },
     /// Grok/xAI (OpenAI-compatible, native via VLlm source with xAI base URL)
     Grok {
+        #[serde(skip_serializing)]
         api_key: String,
         #[serde(default)]
         model: Option<String>,

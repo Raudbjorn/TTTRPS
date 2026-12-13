@@ -10,7 +10,8 @@ use super::types::{
     BlendRule, BlendRuleDocument, SettingPersonalityTemplate, TemplateDocument, TemplateId,
     BlendRuleId,
 };
-use meilisearch_lib::{FilterableAttributesRule, MeilisearchLib, SearchQuery, Setting, Settings, Unchecked};
+use crate::core::search::escape_filter_value;
+use meilisearch_lib::{FilterableAttributesRule, MeilisearchLib, SearchQuery, Setting, Settings, TaskStatus, Unchecked};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -84,16 +85,6 @@ pub const INDEX_BLEND_RULES: &str = "ttrpg_blend_rules";
 const INDEX_TIMEOUT: Duration = Duration::from_secs(30);
 
 // ============================================================================
-// Filter Safety
-// ============================================================================
-
-/// Escape a value for safe use in Meilisearch filter expressions.
-/// Escapes backslashes and double quotes to prevent filter injection.
-pub(crate) fn escape_filter_value(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-// ============================================================================
 // Index Settings
 // ============================================================================
 
@@ -162,34 +153,49 @@ pub fn blend_rules_settings() -> Settings<Unchecked> {
 
 /// Create an index if it doesn't exist, then apply settings.
 ///
-/// This is idempotent: calling it multiple times is safe. If the index
-/// already exists, only settings are updated.
+/// Uses try-create instead of check-then-create to avoid TOCTOU races.
+/// If the index already exists the creation task fails with
+/// `index_already_exists`, which we treat as success before applying settings.
 fn ensure_single_index(
     meili: &MeilisearchLib,
     uid: &str,
     settings: Settings<Unchecked>,
 ) -> Result<(), PersonalityIndexError> {
-    let exists = meili
-        .index_exists(uid)
-        .map_err(|e| PersonalityIndexError::Check {
+    let task = meili
+        .create_index(uid, Some("id".to_string()))
+        .map_err(|e| PersonalityIndexError::Create {
+            index: uid.to_string(),
+            detail: e.to_string(),
+        })?;
+    let completed = meili
+        .wait_for_task(task.uid, Some(INDEX_TIMEOUT))
+        .map_err(|e| PersonalityIndexError::TaskWaitFailed {
             index: uid.to_string(),
             detail: e.to_string(),
         })?;
 
-    if !exists {
-        log::info!("Index '{}' not found, creating...", uid);
-        let task = meili
-            .create_index(uid, Some("id".to_string()))
-            .map_err(|e| PersonalityIndexError::Create {
-                index: uid.to_string(),
-                detail: e.to_string(),
-            })?;
-        meili
-            .wait_for_task(task.uid, Some(INDEX_TIMEOUT))
-            .map_err(|e| PersonalityIndexError::TaskWaitFailed {
-                index: uid.to_string(),
-                detail: e.to_string(),
-            })?;
+    match completed.status {
+        TaskStatus::Succeeded => {
+            log::info!("Created index '{}'", uid);
+        }
+        TaskStatus::Failed => {
+            let is_already_exists = completed
+                .error
+                .as_ref()
+                .map_or(false, |e| e.code == "index_already_exists");
+            if !is_already_exists {
+                let msg = completed
+                    .error
+                    .map(|e| e.message)
+                    .unwrap_or_else(|| "unknown error".to_string());
+                return Err(PersonalityIndexError::Create {
+                    index: uid.to_string(),
+                    detail: msg,
+                });
+            }
+            log::debug!("Index '{}' already exists", uid);
+        }
+        _ => {}
     }
 
     let task = meili
@@ -750,13 +756,6 @@ mod tests {
         let parsed: PersonalityIndexStats = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.template_count, 10);
         assert_eq!(parsed.rule_count, 5);
-    }
-
-    #[test]
-    fn test_escape_filter_value() {
-        assert_eq!(escape_filter_value("simple"), "simple");
-        assert_eq!(escape_filter_value(r#"with "quotes""#), r#"with \"quotes\""#);
-        assert_eq!(escape_filter_value(r"with \backslash"), r"with \\backslash");
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! Searches indexed flavour sources (setting books, adventure modules, lore documents)
 //! for setting-appropriate content including names, locations, and lore.
 
-use crate::core::search::{SearchClient, SearchResult, INDEX_FICTION, INDEX_RULES};
+use crate::core::search::{escape_filter_value, SearchClient, SearchResult, INDEX_FICTION, INDEX_RULES};
 use crate::database::Citation;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -199,35 +199,24 @@ impl FlavourFilters {
         self
     }
 
-    /// Escape a value for use in Meilisearch filter strings.
-    ///
-    /// Meilisearch filter syntax uses double-quoted strings, so we must escape:
-    /// - Backslashes: `\` -> `\\`
-    /// - Double quotes: `"` -> `\"`
-    fn escape_filter_value(value: &str) -> String {
-        value
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-    }
-
     /// Build Meilisearch filter string.
     fn to_filter_string(&self) -> Option<String> {
         let mut filters = Vec::new();
 
         if let Some(setting) = &self.setting {
-            filters.push(format!(r#"setting = "{}""#, Self::escape_filter_value(setting)));
+            filters.push(format!(r#"setting = "{}""#, escape_filter_value(setting)));
         }
         if let Some(campaign_id) = &self.campaign_id {
-            filters.push(format!(r#"campaign_id = "{}""#, Self::escape_filter_value(campaign_id)));
+            filters.push(format!(r#"campaign_id = "{}""#, escape_filter_value(campaign_id)));
         }
         if let Some(source) = &self.source {
-            filters.push(format!(r#"source = "{}""#, Self::escape_filter_value(source)));
+            filters.push(format!(r#"source = "{}""#, escape_filter_value(source)));
         }
         if let Some(game_system) = &self.game_system {
-            filters.push(format!(r#"game_system = "{}""#, Self::escape_filter_value(game_system)));
+            filters.push(format!(r#"game_system = "{}""#, escape_filter_value(game_system)));
         }
         if let Some(category) = &self.content_category {
-            filters.push(format!(r#"content_category = "{}""#, Self::escape_filter_value(category)));
+            filters.push(format!(r#"content_category = "{}""#, escape_filter_value(category)));
         }
 
         if filters.is_empty() {

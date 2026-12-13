@@ -39,7 +39,7 @@ pub enum EmbedderConfig {
     /// OpenAI embeddings
     #[serde(rename = "openAi")]
     OpenAI {
-        #[serde(rename = "apiKey")]
+        #[serde(rename = "apiKey", skip_serializing)]
         api_key: String,
         model: Option<String>,
         dimensions: Option<u32>,
@@ -69,6 +69,7 @@ pub enum EmbedderConfig {
         /// Embedding dimensions
         dimensions: u32,
         /// Copilot API token (short-lived, from OAuth flow)
+        #[serde(skip_serializing)]
         api_key: String,
     },
 }

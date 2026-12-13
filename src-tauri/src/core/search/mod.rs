@@ -49,6 +49,7 @@ mod client;
 mod config;
 pub mod embedded;
 mod error;
+mod filter_utils;
 mod library;
 mod models;
 mod ttrpg;
@@ -76,6 +77,9 @@ pub use embedded::EmbeddedSearch;
 
 // Error handling
 pub use error::{Result, SearchError};
+
+// Filter utilities
+pub use filter_utils::escape_filter_value;
 
 // Configuration
 pub use config::{

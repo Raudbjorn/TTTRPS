@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use meilisearch_lib::{FilterableAttributesRule, MeilisearchLib, Setting, Settings, Unchecked};
+use meilisearch_lib::{FilterableAttributesRule, MeilisearchLib, Setting, Settings, TaskStatus, Unchecked};
 
 use super::error::{ArchetypeError, Result};
 
@@ -239,32 +239,47 @@ impl ArchetypeIndexManager {
 
     /// Ensure a single index exists with the specified settings.
     ///
-    /// Creates the index if it doesn't exist, then applies settings
-    /// unconditionally (idempotent — safe to call on every startup).
+    /// Uses try-create instead of check-then-create to avoid TOCTOU races.
+    /// If the index already exists the creation task fails with
+    /// `index_already_exists`, which we treat as success before applying settings.
     ///
     /// # Arguments
     ///
     /// * `uid` - Name of the index to create or update
     /// * `settings` - Index settings to apply
-    // NOTE: check-then-create has a theoretical TOCTOU race if two
-    // ArchetypeIndexManager instances run concurrently. In practice this
-    // is a single-process Tauri app with one manager, so the risk is nil.
     fn ensure_index(
         &self,
         uid: &str,
         settings: Settings<Unchecked>,
     ) -> Result<()> {
-        let exists = self.meili.index_exists(uid)
-            .map_err(|e| meili_err("Check index", uid, e))?;
+        let task = self.meili.create_index(uid, Some("id".to_string()))
+            .map_err(|e| meili_err("Create index", uid, e))?;
+        let completed = self.meili.wait_for_task(task.uid, Some(TASK_TIMEOUT))
+            .map_err(|e| meili_err("Wait create", uid, e))?;
 
-        if !exists {
-            log::info!("Creating index '{}' with primary key 'id'", uid);
-            let task = self.meili.create_index(uid, Some("id".to_string()))
-                .map_err(|e| meili_err("Create index", uid, e))?;
-            self.meili.wait_for_task(task.uid, Some(TASK_TIMEOUT))
-                .map_err(|e| meili_err("Wait create", uid, e))?;
-        } else {
-            log::debug!("Index '{}' exists, reapplying settings", uid);
+        match completed.status {
+            TaskStatus::Succeeded => {
+                log::info!("Created index '{}'", uid);
+            }
+            TaskStatus::Failed => {
+                let is_already_exists = completed
+                    .error
+                    .as_ref()
+                    .map_or(false, |e| e.code == "index_already_exists");
+                if !is_already_exists {
+                    let msg = completed
+                        .error
+                        .map(|e| e.message)
+                        .unwrap_or_else(|| "unknown error".to_string());
+                    return Err(meili_err(
+                        "Create index",
+                        uid,
+                        meilisearch_lib::Error::Internal(msg),
+                    ));
+                }
+                log::debug!("Index '{}' already exists, reapplying settings", uid);
+            }
+            _ => {}
         }
 
         let task = self.meili.update_settings(uid, settings)

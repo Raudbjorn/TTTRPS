@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use meilisearch_lib::{FilterableAttributesRule, MeilisearchLib, Setting, Settings, Unchecked};
+use meilisearch_lib::{FilterableAttributesRule, MeilisearchLib, Setting, Settings, TaskStatus, Unchecked};
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -212,34 +212,49 @@ fn exclamation_settings() -> Settings<Unchecked> {
 
 /// Create an index if it doesn't exist, then apply settings.
 ///
-/// This is idempotent: calling it multiple times is safe. If the index
-/// already exists, only settings are updated.
+/// Uses try-create instead of check-then-create to avoid TOCTOU races.
+/// If the index already exists the creation task fails with
+/// `index_already_exists`, which we treat as success before applying settings.
 fn ensure_single_index(
     meili: &MeilisearchLib,
     uid: &str,
     settings: Settings<Unchecked>,
 ) -> Result<(), NpcIndexError> {
-    let exists = meili
-        .index_exists(uid)
-        .map_err(|e| NpcIndexError::Check {
+    let task = meili
+        .create_index(uid, Some("id".to_string()))
+        .map_err(|e| NpcIndexError::Create {
+            index: uid.to_string(),
+            detail: e.to_string(),
+        })?;
+    let completed = meili
+        .wait_for_task(task.uid, Some(INDEX_TIMEOUT))
+        .map_err(|e| NpcIndexError::TaskFailed {
             index: uid.to_string(),
             detail: e.to_string(),
         })?;
 
-    if !exists {
-        log::info!("Index '{}' not found, creating...", uid);
-        let task = meili
-            .create_index(uid, Some("id".to_string()))
-            .map_err(|e| NpcIndexError::Create {
-                index: uid.to_string(),
-                detail: e.to_string(),
-            })?;
-        meili
-            .wait_for_task(task.uid, Some(INDEX_TIMEOUT))
-            .map_err(|e| NpcIndexError::TaskFailed {
-                index: uid.to_string(),
-                detail: e.to_string(),
-            })?;
+    match completed.status {
+        TaskStatus::Succeeded => {
+            log::info!("Created index '{}'", uid);
+        }
+        TaskStatus::Failed => {
+            let is_already_exists = completed
+                .error
+                .as_ref()
+                .map_or(false, |e| e.code == "index_already_exists");
+            if !is_already_exists {
+                let msg = completed
+                    .error
+                    .map(|e| e.message)
+                    .unwrap_or_else(|| "unknown error".to_string());
+                return Err(NpcIndexError::Create {
+                    index: uid.to_string(),
+                    detail: msg,
+                });
+            }
+            log::debug!("Index '{}' already exists", uid);
+        }
+        _ => {}
     }
 
     let task = meili

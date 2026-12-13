@@ -5,12 +5,14 @@
 //!
 //! Migrated from `meilisearch_sdk` to embedded `meilisearch_lib` (TASK-CAMP-004).
 
-use meilisearch_lib::{MeilisearchLib, SearchQuery, Settings, Unchecked};
+use meilisearch_lib::{MeilisearchLib, SearchQuery, Settings, TaskStatus, Unchecked};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
+
+use crate::core::search::escape_filter_value;
 
 use super::meilisearch_indexes::{
     get_index_configs, INDEX_CAMPAIGN_ARCS, INDEX_PLOT_POINTS, INDEX_SESSION_PLANS,
@@ -34,16 +36,6 @@ const MAX_RETRY_ATTEMPTS: u32 = 3;
 
 /// Base delay for exponential backoff (milliseconds)
 const RETRY_BASE_DELAY_MS: u64 = 100;
-
-// ============================================================================
-// Filter Safety
-// ============================================================================
-
-/// Escape a value for safe use in Meilisearch filter expressions.
-/// Escapes backslashes and double quotes to prevent filter injection.
-fn escape_filter_value(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
-}
 
 // ============================================================================
 // Error Types
@@ -149,36 +141,52 @@ impl MeilisearchCampaignClient {
         Ok(())
     }
 
-    /// Ensure a single index exists with the given settings
+    /// Ensure a single index exists with the given settings.
+    ///
+    /// Uses try-create instead of check-then-create to avoid TOCTOU races.
+    /// If the index already exists the creation task fails with
+    /// `index_already_exists`, which we treat as success before applying settings.
     fn ensure_index(
         &self,
         name: &str,
         primary_key: &str,
         settings: Settings<Unchecked>,
     ) -> Result<()> {
-        let exists = self.meili.index_exists(name)?;
+        let task = self
+            .meili
+            .create_index(name, Some(primary_key.to_string()))?;
+        let completed = self
+            .meili
+            .wait_for_task(task.uid, Some(Duration::from_secs(TASK_TIMEOUT_SHORT_SECS)))?;
 
-        if exists {
-            // Index exists, update settings
-            let task = self.meili.update_settings(name, settings)?;
-            self.meili
-                .wait_for_task(task.uid, Some(Duration::from_secs(TASK_TIMEOUT_SHORT_SECS)))?;
-            log::debug!("Updated settings for index '{}'", name);
-        } else {
-            // Create new index
-            let task = self
-                .meili
-                .create_index(name, Some(primary_key.to_string()))?;
-            self.meili
-                .wait_for_task(task.uid, Some(Duration::from_secs(TASK_TIMEOUT_SHORT_SECS)))?;
-
-            // Apply settings
-            let task = self.meili.update_settings(name, settings)?;
-            self.meili
-                .wait_for_task(task.uid, Some(Duration::from_secs(TASK_TIMEOUT_SHORT_SECS)))?;
-
-            log::info!("Created index '{}' with settings", name);
+        match completed.status {
+            TaskStatus::Succeeded => {
+                log::info!("Created index '{}'", name);
+            }
+            TaskStatus::Failed => {
+                let is_already_exists = completed
+                    .error
+                    .as_ref()
+                    .map_or(false, |e| e.code == "index_already_exists");
+                if !is_already_exists {
+                    let msg = completed
+                        .error
+                        .map(|e| e.message)
+                        .unwrap_or_else(|| "unknown error".to_string());
+                    return Err(MeilisearchCampaignError::OperationError(
+                        format!("Failed to create index '{}': {}", name, msg),
+                    ));
+                }
+                log::debug!("Index '{}' already exists", name);
+            }
+            _ => {}
         }
+
+        // Always apply settings (idempotent)
+        let task = self.meili.update_settings(name, settings)?;
+        self.meili
+            .wait_for_task(task.uid, Some(Duration::from_secs(TASK_TIMEOUT_SHORT_SECS)))?;
+        log::debug!("Applied settings for index '{}'", name);
 
         Ok(())
     }
@@ -595,9 +603,10 @@ impl MeilisearchCampaignClient {
 
     /// Execute an operation with exponential backoff retry.
     ///
-    /// **Blocking**: uses `std::thread::sleep` for backoff delays. In async
-    /// contexts (e.g. Tauri command handlers), call via `spawn_blocking` to
-    /// avoid stalling the runtime thread pool.
+    /// **Blocking**: uses `std::thread::sleep` for backoff delays, wrapped in
+    /// `tokio::task::block_in_place` as a safety net against accidental calls
+    /// from async context. Note that `MeilisearchLib::wait_for_task` uses the
+    /// same blocking sleep pattern internally (50ms poll interval).
     fn with_retry<F, T>(&self, operation: F) -> Result<T>
     where
         F: Fn() -> Result<T>,
@@ -621,7 +630,11 @@ impl MeilisearchCampaignClient {
                                 delay,
                                 e
                             );
-                            std::thread::sleep(Duration::from_millis(delay));
+                            // block_in_place is a no-op if already on a blocking thread,
+                            // but prevents stalling the tokio runtime if called from async.
+                            tokio::task::block_in_place(|| {
+                                std::thread::sleep(Duration::from_millis(delay));
+                            });
                         }
                         last_error = Some(e);
                     } else {
@@ -692,14 +705,4 @@ mod tests {
         assert!(err.to_string().contains("abc123"));
     }
 
-    #[test]
-    fn test_escape_filter_value() {
-        assert_eq!(escape_filter_value("simple"), "simple");
-        assert_eq!(escape_filter_value("has\"quotes"), "has\\\"quotes");
-        assert_eq!(escape_filter_value("has\\backslash"), "has\\\\backslash");
-        assert_eq!(
-            escape_filter_value("both\"and\\here"),
-            "both\\\"and\\\\here"
-        );
-    }
 }

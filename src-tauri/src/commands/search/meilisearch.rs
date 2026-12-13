@@ -4,6 +4,7 @@
 //! Uses the embedded MeilisearchLib for direct in-process operations.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::State;
@@ -137,6 +138,31 @@ fn build_prompts(custom_prompts: Option<&ChatPrompts>) -> MeiliChatPrompts {
     }
 }
 
+/// Build a VLlm-proxied ChatConfig.
+///
+/// Most non-native providers route through VLlm with an OpenAI-compatible
+/// base URL. This helper eliminates the repeated struct construction.
+fn vllm_config(
+    api_key: String,
+    base_url: Option<String>,
+    model: String,
+    prompts: MeiliChatPrompts,
+    index_configs: HashMap<String, ChatIndexConfig>,
+) -> ChatConfig {
+    ChatConfig {
+        source: ChatSource::VLlm,
+        api_key,
+        base_url,
+        model,
+        org_id: None,
+        project_id: None,
+        api_version: None,
+        deployment_id: None,
+        prompts,
+        index_configs,
+    }
+}
+
 /// Map a ChatProviderConfig to a meilisearch_lib::ChatConfig.
 ///
 /// # Provider Mapping
@@ -166,6 +192,7 @@ fn map_provider_to_chat_config(
     let index_configs = build_ttrpg_index_configs();
 
     let config = match provider {
+        // ── Native sources (non-VLlm) ──────────────────────────────────
         ChatProviderConfig::OpenAI {
             api_key,
             model,
@@ -236,156 +263,95 @@ fn map_provider_to_chat_config(
             index_configs,
         },
 
-        ChatProviderConfig::Grok { api_key, model } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: api_key.clone(),
-            base_url: Some(GROK_API_BASE_URL.to_string()),
-            model: model.as_deref().unwrap_or(GROK_DEFAULT_MODEL).to_string(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        // ── VLlm-proxied sources (OpenAI-compatible endpoints) ─────────
+        ChatProviderConfig::Grok { api_key, model } => vllm_config(
+            api_key.clone(),
+            Some(GROK_API_BASE_URL.to_string()),
+            model.as_deref().unwrap_or(GROK_DEFAULT_MODEL).to_string(),
             prompts,
             index_configs,
-        },
+        ),
 
-        ChatProviderConfig::Ollama { host, model } => {
-            let base_url = format!("{}/v1", host.trim_end_matches('/'));
-            ChatConfig {
-                source: ChatSource::VLlm,
-                api_key: OLLAMA_API_KEY_PLACEHOLDER.to_string(),
-                base_url: Some(base_url),
-                model: model.clone(),
-                org_id: None,
-                project_id: None,
-                api_version: None,
-                deployment_id: None,
-                prompts,
-                index_configs,
-            }
-        }
-
-        ChatProviderConfig::Google { api_key, model } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: api_key.clone(),
-            base_url: Some(GOOGLE_API_BASE_URL.to_string()),
-            model: model
-                .as_deref()
-                .unwrap_or(GOOGLE_DEFAULT_MODEL)
-                .to_string(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        ChatProviderConfig::Ollama { host, model } => vllm_config(
+            OLLAMA_API_KEY_PLACEHOLDER.to_string(),
+            Some(format!("{}/v1", host.trim_end_matches('/'))),
+            model.clone(),
             prompts,
             index_configs,
-        },
+        ),
 
-        // Proxy-routed providers: use VLlm source with proxy base_url
-        ChatProviderConfig::OpenRouter { api_key, model } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: api_key.clone(),
-            base_url: Some(OPENROUTER_API_BASE_URL.to_string()),
-            model: model.clone(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        ChatProviderConfig::Google { api_key, model } => vllm_config(
+            api_key.clone(),
+            Some(GOOGLE_API_BASE_URL.to_string()),
+            model.as_deref().unwrap_or(GOOGLE_DEFAULT_MODEL).to_string(),
             prompts,
             index_configs,
-        },
+        ),
 
-        ChatProviderConfig::Groq { api_key, model } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: api_key.clone(),
-            base_url: Some(GROQ_API_BASE_URL.to_string()),
-            model: model.clone(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        ChatProviderConfig::OpenRouter { api_key, model } => vllm_config(
+            api_key.clone(),
+            Some(OPENROUTER_API_BASE_URL.to_string()),
+            model.clone(),
             prompts,
             index_configs,
-        },
+        ),
 
-        ChatProviderConfig::Together { api_key, model } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: api_key.clone(),
-            base_url: Some(TOGETHER_API_BASE_URL.to_string()),
-            model: model.clone(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        ChatProviderConfig::Groq { api_key, model } => vllm_config(
+            api_key.clone(),
+            Some(GROQ_API_BASE_URL.to_string()),
+            model.clone(),
             prompts,
             index_configs,
-        },
+        ),
 
-        ChatProviderConfig::Cohere { api_key, model } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: api_key.clone(),
-            base_url: Some(COHERE_API_BASE_URL.to_string()),
-            model: model.clone(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        ChatProviderConfig::Together { api_key, model } => vllm_config(
+            api_key.clone(),
+            Some(TOGETHER_API_BASE_URL.to_string()),
+            model.clone(),
             prompts,
             index_configs,
-        },
+        ),
 
-        ChatProviderConfig::DeepSeek { api_key, model } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: api_key.clone(),
-            base_url: Some(DEEPSEEK_API_BASE_URL.to_string()),
-            model: model.clone(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        ChatProviderConfig::Cohere { api_key, model } => vllm_config(
+            api_key.clone(),
+            Some(COHERE_API_BASE_URL.to_string()),
+            model.clone(),
             prompts,
             index_configs,
-        },
+        ),
 
-        // OAuth-based providers: no API key, use placeholder via VLlm
-        ChatProviderConfig::ClaudeOAuth { model, .. } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: OAUTH_PROXY_API_KEY_PLACEHOLDER.to_string(),
-            base_url: None, // Will use proxy URL if configured
-            model: model.clone(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        ChatProviderConfig::DeepSeek { api_key, model } => vllm_config(
+            api_key.clone(),
+            Some(DEEPSEEK_API_BASE_URL.to_string()),
+            model.clone(),
             prompts,
             index_configs,
-        },
+        ),
 
-        ChatProviderConfig::Gemini { model, .. } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: OAUTH_PROXY_API_KEY_PLACEHOLDER.to_string(),
-            base_url: None,
-            model: model.clone(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        // ── OAuth-based providers (no API key, use placeholder) ────────
+        ChatProviderConfig::ClaudeOAuth { model, .. } => vllm_config(
+            OAUTH_PROXY_API_KEY_PLACEHOLDER.to_string(),
+            None,
+            model.clone(),
             prompts,
             index_configs,
-        },
+        ),
 
-        ChatProviderConfig::Copilot { model, .. } => ChatConfig {
-            source: ChatSource::VLlm,
-            api_key: OAUTH_PROXY_API_KEY_PLACEHOLDER.to_string(),
-            base_url: None,
-            model: model.clone(),
-            org_id: None,
-            project_id: None,
-            api_version: None,
-            deployment_id: None,
+        ChatProviderConfig::Gemini { model, .. } => vllm_config(
+            OAUTH_PROXY_API_KEY_PLACEHOLDER.to_string(),
+            None,
+            model.clone(),
             prompts,
             index_configs,
-        },
+        ),
+
+        ChatProviderConfig::Copilot { model, .. } => vllm_config(
+            OAUTH_PROXY_API_KEY_PLACEHOLDER.to_string(),
+            None,
+            model.clone(),
+            prompts,
+            index_configs,
+        ),
     };
 
     Ok(config)
@@ -710,9 +676,10 @@ pub async fn reindex_library(
             const PAGE_SIZE: usize = 200;
             let mut all_indexes = Vec::new();
             let mut offset: usize = 0;
+            let meili = state.embedded_search.clone_inner();
 
             loop {
-                let meili_list = state.embedded_search.clone_inner();
+                let meili_list = Arc::clone(&meili);
                 let current_offset = offset;
                 let (total, page) = tokio::task::spawn_blocking(move || {
                     meili_list.list_indexes(current_offset, PAGE_SIZE)
